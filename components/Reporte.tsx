@@ -1,0 +1,176 @@
+'use client';
+import { useMemo, useState } from 'react';
+import type { Anuncio, Cliente, PlantillaReporte } from '@/lib/tipos';
+import { DETALLES } from '@/lib/mock/datos';
+import { fint, fmt, fpct, totales } from '@/lib/logica';
+import { Tile } from './ui';
+
+const EDADES = ['18-24', '25-34', '35-44', '45-54', '55-64', '65+'];
+const ETQ_METRICA: Record<PlantillaReporte['metricaPrincipal'], string> = {
+  thruplays: 'ThruPlays', resultados: 'Resultados', alcance: 'Alcance', clics: 'Clics', interacciones: 'Interacciones',
+};
+
+function valorPrincipal(a: Anuncio, m: PlantillaReporte['metricaPrincipal']) {
+  return m === 'thruplays' ? a.thruplays : m === 'alcance' ? a.alcance : m === 'clics' ? a.clics : m === 'interacciones' ? a.interacciones : a.resultados;
+}
+
+function csv(ads: Anuncio[], m: PlantillaReporte['metricaPrincipal'], nombre: string) {
+  const enc = ['Anuncio', 'ID', 'Campaña', 'Página', 'Inversión', ETQ_METRICA[m], `Costo por ${ETQ_METRICA[m]}`, 'Impresiones', 'Alcance', 'Frecuencia', 'CPM', 'Clics', 'ThruPlays', 'Enlace'];
+  const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const filas = ads.map((a) => { const r = valorPrincipal(a, m); return [a.nombre, a.id, a.campana, a.pagina, a.inversion, r, r ? (a.inversion / r).toFixed(4) : '', a.impresiones, a.alcance, a.frecuencia, a.impresiones ? ((a.inversion / a.impresiones) * 1000).toFixed(2) : '', a.clics, a.thruplays, a.enlace ?? ''].map(esc).join(','); });
+  const blob = new Blob(['﻿' + [enc.join(','), ...filas].join('\n')], { type: 'text/csv;charset=utf-8' });
+  const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = `${nombre}.csv`; el.click(); URL.revokeObjectURL(el.href);
+}
+
+export default function Reporte({ cliente, anuncios, plantilla, periodo }: { cliente: Cliente; anuncios: Anuncio[]; plantilla: PlantillaReporte; periodo: string }) {
+  const m = plantilla.metricaPrincipal;
+  const t = totales(anuncios);
+  const principal = anuncios.reduce((s, a) => s + valorPrincipal(a, m), 0);
+  const costoPrincipal = principal ? t.inversion / principal : null;
+  const ver = (s: PlantillaReporte['secciones'][number]) => plantilla.secciones.includes(s);
+  const [orden, setOrden] = useState<'inversion' | 'costo' | 'principal'>('inversion');
+
+  const ordenados = useMemo(() => [...anuncios].sort((a, b) => {
+    if (orden === 'principal') return valorPrincipal(b, m) - valorPrincipal(a, m);
+    if (orden === 'costo') { const ca = valorPrincipal(a, m) ? a.inversion / valorPrincipal(a, m) : Infinity; const cb = valorPrincipal(b, m) ? b.inversion / valorPrincipal(b, m) : Infinity; return ca - cb; }
+    return b.inversion - a.inversion;
+  }), [anuncios, orden, m]);
+
+  const mejor = [...anuncios].filter((a) => valorPrincipal(a, m) > 0 && a.inversion > 200).sort((a, b) => a.inversion / valorPrincipal(a, m) - b.inversion / valorPrincipal(b, m))[0];
+
+  // Desglose edad/sexo y video: solo de los anuncios que lo tienen
+  const conDetalle = anuncios.filter((a) => DETALLES[a.id]);
+  const desg = useMemo(() => {
+    const mapa = new Map<string, { h: number; mu: number; gasto: number; res: number }>();
+    for (const a of conDetalle) for (const f of DETALLES[a.id].desglose) {
+      const x = mapa.get(f.edad) ?? { h: 0, mu: 0, gasto: 0, res: 0 };
+      if (f.sexo === 'Hombre') x.h += f.resultados; else if (f.sexo === 'Mujer') x.mu += f.resultados;
+      x.gasto += f.gasto; x.res += f.resultados;
+      mapa.set(f.edad, x);
+    }
+    return EDADES.map((e) => ({ edad: e, ...(mapa.get(e) ?? { h: 0, mu: 0, gasto: 0, res: 0 }) }));
+  }, [conDetalle]);
+  const maxLado = Math.max(...desg.map((d) => Math.max(d.h, d.mu)), 1);
+  const mejorEdad = [...desg].filter((d) => d.res > 0).sort((a, b) => a.gasto / a.res - b.gasto / b.res)[0];
+  const video = conDetalle.reduce((v, a) => { const d = DETALLES[a.id].video; return { p25: v.p25 + d.p25, p50: v.p50 + d.p50, p75: v.p75 + d.p75, p95: v.p95 + d.p95, p100: v.p100 + d.p100, rep: v.rep + d.reproducciones }; }, { p25: 0, p50: 0, p75: 0, p95: 0, p100: 0, rep: 0 });
+  const tiempo = conDetalle.length ? conDetalle.reduce((s, a) => s + DETALLES[a.id].video.tiempoPromedio * DETALLES[a.id].video.reproducciones, 0) / (video.rep || 1) : null;
+  const periodoDesglose = conDetalle.length ? `${DETALLES[conDetalle[0].id].inicio} a ${DETALLES[conDetalle[0].id].fin}` : '';
+
+  return (
+    <div style={{ ['--c' as string]: cliente.color }}>
+      <div className="rep-h">
+        <div className="muted small">Reporte de resultados · {periodo}</div>
+        <h1 style={{ marginTop: 4 }}>{cliente.nombre}</h1>
+      </div>
+
+      <div className="acciones no-print" style={{ marginBottom: 16 }}>
+        <button className="btn" onClick={() => csv(ordenados, m, `reporte-${cliente.nombre}`)} disabled={!anuncios.length}>Descargar Excel (CSV)</button>
+        <button className="btn" onClick={() => window.print()}>Descargar PDF</button>
+      </div>
+
+      {anuncios.length === 0 ? <div className="card vacio">No hay anuncios de este cliente en el periodo.</div> : <>
+        {ver('resumen') && <>
+          <p className="lead">
+            Se invirtieron <b>{fmt(t.inversion)}</b> en <b>{t.anuncios}</b> anuncios, que lograron <b>{fint(principal)} {ETQ_METRICA[m].toLowerCase()}</b>
+            {costoPrincipal != null && <> a <b>{fmt(costoPrincipal, 3)}</b> cada uno</>}.
+            {mejor && <> El anuncio más eficiente fue <b>{mejor.nombre}</b> ({fmt(mejor.inversion / valorPrincipal(mejor, m), 3)} por {ETQ_METRICA[m].toLowerCase().replace(/s$/, '')}).</>}
+            {ver('edadSexo') && mejorEdad && <> Por edad, el público de <b>{mejorEdad.edad}</b> salió más barato.</>}
+          </p>
+          <div className="tiles">
+            <Tile label="Inversión" value={fmt(t.inversion)} />
+            <Tile label={ETQ_METRICA[m]} value={fint(principal)} />
+            <Tile label={`Costo por ${ETQ_METRICA[m].toLowerCase().replace(/s$/, '')}`} value={fmt(costoPrincipal, 3)} />
+            <Tile label="Impresiones" value={fint(t.impresiones)} />
+            <Tile label="CPM" value={fmt(t.cpm)} note="Costo por mil impresiones" />
+            <Tile label="CTR" value={fpct(t.ctr)} note="Clics ÷ impresiones" />
+          </div>
+        </>}
+
+        {ver('edadSexo') && (
+          <section className="card">
+            <h2>{ETQ_METRICA.resultados} por edad y sexo</h2>
+            {conDetalle.length === 0 ? <p className="muted small">El desglose por edad y sexo se llenará en automático al conectar el backend.</p> : <>
+              <p className="muted small" style={{ marginTop: 0 }}>{conDetalle.length} de {anuncios.length} anuncios · periodo {periodoDesglose}</p>
+              <div className="leyenda"><span><i className="dot" style={{ background: cliente.color }} />Hombres</span><span><i className="dot" style={{ background: 'var(--brand)' }} />Mujeres</span></div>
+              <div className="piramide">
+                {desg.map((d) => (
+                  <div key={d.edad} style={{ display: 'contents' }}>
+                    <div className="izq"><span className="num small">{fint(d.h)}</span><div className="b" style={{ width: `${(d.h / maxLado) * 85}%`, background: cliente.color }} /></div>
+                    <div className="edad">{d.edad}</div>
+                    <div className="der"><div className="b" style={{ width: `${(d.mu / maxLado) * 85}%`, background: 'var(--brand)' }} /><span className="num small">{fint(d.mu)}</span></div>
+                  </div>
+                ))}
+              </div>
+              <div className="tw" style={{ marginTop: 14 }}>
+                <table>
+                  <thead><tr><th className="l">Edad</th><th>Gasto</th><th>Resultados</th><th>Costo por resultado</th></tr></thead>
+                  <tbody>{desg.map((d) => <tr key={d.edad}><td className="l">{d.edad}</td><td>{fmt(d.gasto)}</td><td>{fint(d.res)}</td><td>{fmt(d.res ? d.gasto / d.res : null, 3)}</td></tr>)}</tbody>
+                </table>
+              </div>
+            </>}
+          </section>
+        )}
+
+        {ver('video') && (
+          <section className="card">
+            <h2>Retención del video</h2>
+            {conDetalle.length === 0 ? <p className="muted small">Se llenará en automático al conectar el backend.</p> : <>
+              <p className="muted small" style={{ marginTop: 0 }}>De {fint(video.rep)} reproducciones · tiempo promedio {tiempo?.toFixed(1)} s</p>
+              <div className="embudo">
+                {([['25%', video.p25], ['50%', video.p50], ['75%', video.p75], ['95%', video.p95], ['100%', video.p100]] as const).map(([l, v]) => (
+                  <div key={l} className="paso">
+                    <span>Vieron {l}</span>
+                    <div className="track"><div className="fill" style={{ width: `${(v / (video.p25 || 1)) * 100}%`, background: cliente.color }} /></div>
+                    <span className="num">{fint(v)} · {fpct(video.rep ? (v / video.rep) * 100 : null, 1)}</span>
+                  </div>
+                ))}
+              </div>
+            </>}
+          </section>
+        )}
+
+        {ver('calidad') && (
+          <section className="card">
+            <h2>Clasificaciones de calidad</h2>
+            <p className="muted small">Calidad, interacción y conversión por anuncio (Meta). Se llenarán al conectar el backend.</p>
+          </section>
+        )}
+
+        {ver('anuncios') && (
+          <section className="card">
+            <div className="card-h">
+              <h2>Resultados por anuncio</h2>
+              <label className="campo no-print" style={{ flexDirection: 'row', alignItems: 'center' }}>Ordenar por
+                <select className="inp" style={{ width: 'auto' }} value={orden} onChange={(e) => setOrden(e.target.value as typeof orden)}>
+                  <option value="inversion">Inversión</option><option value="principal">{ETQ_METRICA[m]}</option><option value="costo">Más eficiente</option>
+                </select>
+              </label>
+            </div>
+            <div className="tw">
+              <table>
+                <thead><tr><th className="l">Anuncio</th><th className="l">Página</th><th>Inversión</th><th>{ETQ_METRICA[m]}</th><th>Costo c/u</th><th>Impresiones</th><th>Alcance</th><th>Frecuencia</th><th>CPM</th>{ver('enlaces') && <th className="l">Ver</th>}</tr></thead>
+                <tbody>
+                  {ordenados.map((a) => { const r = valorPrincipal(a, m); return (
+                    <tr key={a.id}>
+                      <td className="nombre">{a.nombre}</td>
+                      <td className="l">{a.pagina}</td>
+                      <td>{fmt(a.inversion)}</td>
+                      <td>{fint(r)}</td>
+                      <td>{fmt(r ? a.inversion / r : null, 3)}</td>
+                      <td>{fint(a.impresiones)}</td>
+                      <td>{fint(a.alcance)}</td>
+                      <td>{a.frecuencia.toFixed(2)}</td>
+                      <td>{fmt(a.impresiones ? (a.inversion / a.impresiones) * 1000 : null)}</td>
+                      {ver('enlaces') && <td className="l">{a.enlace && /^https:\/\//.test(a.enlace) ? <a href={a.enlace} target="_blank" rel="noopener noreferrer">Abrir</a> : <span className="muted">—</span>}</td>}
+                    </tr>
+                  ); })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+      </>}
+      <p className="muted small" style={{ marginTop: 18 }}>Datos de Meta Ads · Generado por {`Pautas`}</p>
+    </div>
+  );
+}

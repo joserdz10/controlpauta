@@ -1,0 +1,77 @@
+'use client';
+import { Suspense, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useDatos } from '@/lib/store';
+import type { PlantillaReporte, SeccionReporte } from '@/lib/tipos';
+import { anunciosDeCliente, nuevoId } from '@/lib/logica';
+import Reporte from '@/components/Reporte';
+
+const SECCIONES: [SeccionReporte, string][] = [
+  ['resumen', 'Resumen e indicadores'], ['edadSexo', 'Edad y sexo'], ['video', 'Retención de video'],
+  ['calidad', 'Clasificaciones de calidad'], ['anuncios', 'Tabla por anuncio'], ['enlaces', 'Enlace a cada anuncio'],
+];
+const PERIODOS = ['Últimos 7 días', 'Últimos 14 días', 'Últimos 30 días', 'Mes pasado', 'Personalizado'];
+
+function Reportes() {
+  const params = useSearchParams();
+  const { db, guardarPlantilla } = useDatos();
+  const [clienteId, setClienteId] = useState(params.get('cliente') ?? db.clientes[0]?.id ?? '');
+  const [periodo, setPeriodo] = useState('Últimos 30 días');
+  const [editando, setEditando] = useState<PlantillaReporte | null>(null);
+  const cliente = db.clientes.find((c) => c.id === clienteId);
+  const plantilla = db.plantillas.find((p) => p.id === cliente?.plantillaReporte) ?? db.plantillas[0];
+
+  return (
+    <>
+      <div className="barra">
+        <h1>Reportes</h1>
+        <div className="acciones">
+          <button className="btn" onClick={() => setEditando({ id: nuevoId('p'), nombre: 'Nuevo formato', metricaPrincipal: 'resultados', secciones: ['resumen', 'anuncios'] })}>+ Formato</button>
+          {plantilla && <button className="btn" onClick={() => setEditando(structuredClone(plantilla))}>Editar formato</button>}
+          {cliente && <Link className="btn" href={`/portal?c=${cliente.id}`}>Ver como cliente</Link>}
+        </div>
+      </div>
+      <div className="contenido">
+        <div className="form no-print" style={{ marginBottom: 18 }}>
+          <label className="campo">Cliente<select value={clienteId} onChange={(e) => setClienteId(e.target.value)}>{db.clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
+          <label className="campo">Periodo<select value={periodo} onChange={(e) => setPeriodo(e.target.value)}>{PERIODOS.map((p) => <option key={p}>{p}</option>)}</select>
+            {periodo !== 'Últimos 30 días' && <span className="ayuda">En la demo los datos son de 30 días; el periodo se aplicará al conectar el backend.</span>}
+          </label>
+          <label className="campo">Formato<input value={plantilla?.nombre ?? ''} readOnly /><span className="ayuda">Se cambia en la ficha del cliente.</span></label>
+        </div>
+
+        {editando && (
+          <section className="card no-print" style={{ marginBottom: 18, borderColor: 'var(--brand)' }}>
+            <h2>Formato de reporte</h2>
+            <div className="form" style={{ marginTop: 12 }}>
+              <label className="campo">Nombre<input value={editando.nombre} onChange={(e) => setEditando({ ...editando, nombre: e.target.value })} /></label>
+              <label className="campo">Métrica principal
+                <select value={editando.metricaPrincipal} onChange={(e) => setEditando({ ...editando, metricaPrincipal: e.target.value as PlantillaReporte['metricaPrincipal'] })}>
+                  <option value="thruplays">ThruPlays (video)</option><option value="alcance">Alcance</option><option value="resultados">Resultados (según objetivo)</option><option value="clics">Clics</option><option value="interacciones">Interacciones</option>
+                </select>
+              </label>
+            </div>
+            <div style={{ marginTop: 14 }} className="lista-chips">
+              {SECCIONES.map(([s, l]) => { const on = editando.secciones.includes(s); return (
+                <button key={s} className={`chip${on ? ' on' : ''}`} onClick={() => setEditando({ ...editando, secciones: on ? editando.secciones.filter((x) => x !== s) : [...editando.secciones, s] })}>{on ? '✓ ' : ''}{l}</button>
+              ); })}
+            </div>
+            <div className="acciones" style={{ marginTop: 14 }}>
+              <button className="btn" onClick={() => setEditando(null)}>Cancelar</button>
+              <button className="btn btn-p" onClick={() => { guardarPlantilla(editando); setEditando(null); }}>Guardar formato</button>
+            </div>
+          </section>
+        )}
+
+        {!cliente ? <div className="card vacio">Da de alta un cliente para ver su reporte.</div> : (
+          <Reporte cliente={cliente} anuncios={anunciosDeCliente(db, cliente.id)} plantilla={plantilla} periodo={periodo} />
+        )}
+      </div>
+    </>
+  );
+}
+
+export default function Page() {
+  return <Suspense fallback={<div className="contenido muted">Cargando…</div>}><Reportes /></Suspense>;
+}

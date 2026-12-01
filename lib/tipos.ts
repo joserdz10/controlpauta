@@ -1,0 +1,142 @@
+/**
+ * TIPOS DE LA PLATAFORMA
+ * Estos tipos son también el esquema de la base de datos que tendrá el backend
+ * (ver docs/BACKEND.md). Si cambias algo aquí, cámbialo también allá.
+ */
+
+export type ID = string;
+
+/** Cuenta publicitaria de Meta. */
+export interface CuentaPublicitaria {
+  id: ID; // ID de Meta sin "act_"
+  nombre: string;
+  moneda: string; // MXN
+  /** Límite de gasto diario. origen "meta" = leído de la API; "manual" = capturado. */
+  limiteDiario: number | null;
+  origenLimite: 'meta' | 'manual';
+  /** Presupuesto diario ya comprometido (diarios activos + totales repartidos en los días que faltan). Lo calcula el backend. */
+  comprometidoDiario: number;
+  /** Gasto de hoy (lo llena el backend). */
+  gastoHoy: number;
+  estado: 'activa' | 'restringida' | 'deshabilitada';
+  notas?: string;
+}
+
+export type TipoRegla = 'prefijo' | 'contiene' | 'pagina' | 'campana';
+
+/** Regla para reconocer automáticamente los anuncios de un cliente. */
+export interface ReglaAsignacion {
+  id: ID;
+  tipo: TipoRegla;
+  valor: string;
+}
+
+export interface UsuarioCliente {
+  id: ID;
+  nombre: string;
+  correo: string;
+  activo: boolean;
+}
+
+export interface Cliente {
+  id: ID;
+  nombre: string;
+  contacto: string;
+  telefono: string;
+  color: string; // color de marca para su reporte
+  activo: boolean;
+  /** Cuentas donde pueden vivir sus anuncios (las reglas solo buscan ahí). Vacío = todas. */
+  cuentas: ID[];
+  reglas: ReglaAsignacion[];
+  usuarios: UsuarioCliente[];
+  plantillaReporte: ID;
+  notas?: string;
+}
+
+/** Anuncio (nivel anuncio) con sus métricas del periodo. */
+export interface Anuncio {
+  id: ID;
+  nombre: string;
+  campana: string;
+  conjunto: string;
+  cuentaId: ID;
+  pagina: string;
+  objetivo: string;
+  estado: 'activo' | 'pausado' | 'terminado';
+  enlace?: string;
+  inversion: number;
+  impresiones: number;
+  alcance: number;
+  frecuencia: number;
+  clics: number;
+  resultados: number;
+  tipoResultado: string;
+  reproducciones3s: number;
+  thruplays: number;
+  interacciones: number;
+}
+
+/** Desglose por edad y sexo de un anuncio. */
+export interface FilaDesglose {
+  edad: string;
+  sexo: 'Hombre' | 'Mujer' | 'Sin dato';
+  gasto: number;
+  resultados: number;
+  impresiones: number;
+  alcance: number;
+}
+
+export interface VideoRetencion {
+  p25: number;
+  p50: number;
+  p75: number;
+  p95: number;
+  p100: number;
+  reproducciones: number;
+  tiempoPromedio: number;
+}
+
+export interface DetalleAnuncio {
+  pagina: string;
+  enlace: string;
+  tipoResultado: string;
+  inicio: string;
+  fin: string;
+  presupuesto: number;
+  video: VideoRetencion;
+  desglose: FilaDesglose[];
+}
+
+/** Asignación fija de un anuncio a un cliente (manda sobre las reglas y sobrevive a cambios de nombre). */
+export interface AsignacionManual {
+  anuncioId: ID;
+  clienteId: ID | null; // null = "ignorar / no es de ningún cliente"
+  fecha: string;
+}
+
+export type SeccionReporte = 'resumen' | 'anuncios' | 'edadSexo' | 'video' | 'calidad' | 'enlaces';
+
+export interface PlantillaReporte {
+  id: ID;
+  nombre: string;
+  metricaPrincipal: 'thruplays' | 'resultados' | 'alcance' | 'clics' | 'interacciones';
+  secciones: SeccionReporte[];
+}
+
+export interface Configuracion {
+  agencia: string;
+  colorMarca: string;
+  convencionNombres: string;
+  windsorConectado: boolean;
+  metaConectado: boolean;
+  sincronizacionHora: string; // "03:00"
+}
+
+export interface BaseDatos {
+  cuentas: CuentaPublicitaria[];
+  clientes: Cliente[];
+  anuncios: Anuncio[];
+  asignaciones: AsignacionManual[];
+  plantillas: PlantillaReporte[];
+  config: Configuracion;
+}
