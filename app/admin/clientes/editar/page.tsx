@@ -20,9 +20,11 @@ function Editor() {
   const existente = db.clientes.find((c) => c.id === id);
   const [c, setC] = useState<Cliente | null>(null);
   const [error, setError] = useState('');
+  const [guardando, setGuardando] = useState(false);
 
   useEffect(() => {
     if (!listo || c) return;
+    if (id && !existente) return; // aún cargando o no existe
     setC(existente ? structuredClone(existente) : VACIO(db.plantillas[0]?.id ?? ''));
   }, [listo, existente, c, db.plantillas]);
 
@@ -34,18 +36,27 @@ function Editor() {
       .map((a) => ({ a, choca: clientePorReglas(a, otros), manual: db.asignaciones.find((x) => x.anuncioId === a.id) }));
   }, [c, db]);
 
+  if (listo && id && !existente && !c) return <div className="contenido">Ese cliente no existe. <Link href="/admin/clientes">Volver</Link></div>;
   if (!c) return <div className="contenido muted">Cargando…</div>;
   const set = <K extends keyof Cliente>(k: K, v: Cliente[K]) => setC({ ...c, [k]: v });
   const setRegla = (rid: string, cambio: Partial<ReglaAsignacion>) => set('reglas', c.reglas.map((r) => (r.id === rid ? { ...r, ...cambio } : r)));
 
-  function guardar() {
+  async function guardar() {
     if (!c!.nombre.trim()) return setError('Escribe el nombre del cliente.');
     if (!c!.reglas.some((r) => r.valor.trim())) return setError('Agrega al menos una regla para reconocer sus anuncios.');
     const correos = c!.usuarios.map((u) => u.correo.trim().toLowerCase());
     if (correos.some((m) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m))) return setError('Hay un correo de usuario inválido.');
     if (new Set(correos).size !== correos.length) return setError('Hay correos de usuario repetidos.');
-    guardarCliente({ ...c!, reglas: c!.reglas.filter((r) => r.valor.trim()) });
-    router.push('/admin/clientes');
+    if (c!.usuarios.some((u) => !u.tieneContrasena && !u.contrasena)) return setError('Ponle contraseña a los usuarios nuevos.');
+    if (c!.usuarios.some((u) => u.contrasena && u.contrasena.length < 8)) return setError('Las contraseñas deben tener al menos 8 caracteres.');
+    setGuardando(true); setError('');
+    try {
+      await guardarCliente({ ...c!, reglas: c!.reglas.filter((r) => r.valor.trim()) });
+      router.push('/admin/clientes');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo guardar.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally { setGuardando(false); }
   }
 
   const conflicto = coincidencias.filter((x) => x.choca.length > 0 && !x.manual);
@@ -55,8 +66,8 @@ function Editor() {
       <div className="barra">
         <div><Link href="/admin/clientes" className="small">← Clientes</Link><h1>{existente ? c.nombre || 'Cliente' : 'Nuevo cliente'}</h1></div>
         <div className="acciones">
-          {existente && <button className="btn btn-peligro" onClick={() => { if (window.confirm(`¿Borrar a ${c.nombre}? Sus anuncios quedarán sin cliente.`)) { borrarCliente(c.id); router.push('/admin/clientes'); } }}>Borrar</button>}
-          <button className="btn btn-p" onClick={guardar}>Guardar</button>
+          {existente && <button className="btn btn-peligro" onClick={async () => { if (window.confirm(`¿Borrar a ${c.nombre}? Sus usuarios ya no podrán entrar y sus anuncios quedarán sin cliente.`)) { try { await borrarCliente(c.id); router.push('/admin/clientes'); } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo borrar'); } } }}>Borrar</button>}
+          <button className="btn btn-p" onClick={guardar} disabled={guardando}>{guardando ? 'Guardando…' : 'Guardar'}</button>
         </div>
       </div>
       <div className="contenido">
@@ -110,7 +121,7 @@ function Editor() {
           <div className="sep" />
           <h3>Vista previa: {coincidencias.length} anuncios coinciden · {fmt(coincidencias.reduce((s, x) => s + x.a.inversion, 0))}</h3>
           {conflicto.length > 0 && <p className="small" style={{ color: 'var(--bad)' }}>{conflicto.length} de ellos también coinciden con otro cliente. Resuélvelos en Anuncios o haz la regla más específica.</p>}
-          {coincidencias.length === 0 ? <p className="muted small">Ningún anuncio de los últimos 30 días cumple estas reglas todavía.</p> : (
+          {coincidencias.length === 0 ? <p className="muted small">Ningún anuncio del periodo seleccionado cumple estas reglas todavía.</p> : (
             <div className="tw" style={{ maxHeight: 320, overflowY: 'auto' }}>
               <table>
                 <thead><tr><th className="l">Anuncio</th><th className="l">Cuenta</th><th>Inversión</th><th className="l">Nota</th></tr></thead>
@@ -131,13 +142,14 @@ function Editor() {
 
         <section className="card">
           <div className="card-h">
-            <div><h2>Usuarios del cliente</h2><p className="ayuda" style={{ margin: 0 }}>Cada usuario entra al portal y solo ve los anuncios de este cliente. Al conectar el backend se les enviará una invitación por correo para crear su contraseña.</p></div>
+            <div><h2>Usuarios del cliente</h2><p className="ayuda" style={{ margin: 0 }}>Cada usuario entra al portal y solo ve los anuncios de este cliente. Tú les asignas la contraseña y se la compartes; para cambiarla, escribe una nueva y guarda.</p></div>
             <button className="btn" onClick={() => set('usuarios', [...c.usuarios, { id: nuevoId('u'), nombre: '', correo: '', activo: true }])}>+ Usuario</button>
           </div>
           {c.usuarios.length === 0 ? <p className="muted small">Sin usuarios. El cliente no podrá entrar hasta que agregues uno.</p> : c.usuarios.map((u) => (
-            <div key={u.id} className="regla" style={{ gridTemplateColumns: '1fr 1fr auto auto' }}>
+            <div key={u.id} className="regla" style={{ gridTemplateColumns: '1fr 1fr 1fr auto auto' }}>
               <input className="inp" placeholder="Nombre" value={u.nombre} onChange={(e) => set('usuarios', c.usuarios.map((x) => (x.id === u.id ? { ...x, nombre: e.target.value } : x)))} aria-label="Nombre del usuario" />
               <input className="inp" placeholder="correo@cliente.com" type="email" value={u.correo} onChange={(e) => set('usuarios', c.usuarios.map((x) => (x.id === u.id ? { ...x, correo: e.target.value } : x)))} aria-label="Correo del usuario" />
+              <input className="inp" type="password" autoComplete="new-password" placeholder={u.tieneContrasena ? 'Nueva contraseña (opcional)' : 'Contraseña (mín. 8)'} value={u.contrasena ?? ''} onChange={(e) => set('usuarios', c.usuarios.map((x) => (x.id === u.id ? { ...x, contrasena: e.target.value } : x)))} aria-label="Contraseña del usuario" />
               <label className="check"><input type="checkbox" checked={u.activo} onChange={(e) => set('usuarios', c.usuarios.map((x) => (x.id === u.id ? { ...x, activo: e.target.checked } : x)))} /> Activo</label>
               <button className="btn btn-sm btn-peligro" onClick={() => set('usuarios', c.usuarios.filter((x) => x.id !== u.id))}>Quitar</button>
             </div>

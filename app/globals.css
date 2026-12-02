@@ -146,3 +146,10 @@ th.sort { cursor: pointer; user-select: none; }
   .tw { overflow: visible; }
   .card { break-inside: avoid; }
 }
+
+/* Barra de estado y avisos */
+.estado { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 8px 28px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.aviso { padding: 10px 28px; font-size: 13px; border-bottom: 1px solid var(--line); }
+.aviso.warn { background: var(--warn-soft); color: var(--warn); }
+.aviso.bad { background: var(--bad-soft); color: var(--bad); }
+@media (max-width: 860px) { .estado, .aviso { padding-left: 16px; padding-right: 16px; } }

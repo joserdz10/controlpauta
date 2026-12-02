@@ -1,8 +1,11 @@
 'use client';
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useDatos } from '@/lib/store';
+import { ProveedorDatos, useDatos } from '@/lib/store';
 import { resolverAnuncio } from '@/lib/logica';
+import { PERIODOS } from '@/lib/defaults';
+import type { Periodo } from '@/lib/tipos';
 
 const NAV = [
   { grupo: 'General' },
@@ -18,23 +21,41 @@ const NAV = [
   { href: '/admin/configuracion', label: 'Configuración' },
 ] as const;
 
-export default function AdminLayout({ children }: { children: React.ReactNode }) {
+function hace(iso: string | null) {
+  if (!iso) return 'nunca';
+  const min = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (min < 1) return 'hace un momento';
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `hace ${h} h`;
+  return new Date(iso).toLocaleDateString('es-MX');
+}
+
+function Estructura({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const { db } = useDatos();
+  const { db, sync, periodo, setPeriodo, cargando, error, sincronizar, usuario, listo } = useDatos();
+  const [progreso, setProgreso] = useState('');
+  const [erroresSync, setErroresSync] = useState<string[]>([]);
   const pendientes = db.anuncios.filter((a) => {
     const o = resolverAnuncio(a, db.clientes, db.asignaciones).origen;
     return o === 'sin-cliente' || o === 'conflicto';
   }).length;
+  const est = sync.find((s) => s.periodo === periodo);
+  const nunca = listo && sync.length > 0 && sync.every((s) => !s.at);
+
+  async function actualizar() {
+    setErroresSync([]);
+    const errs = await sincronizar(setProgreso);
+    setErroresSync(errs);
+  }
 
   return (
     <div className="app">
       <aside className="side">
-        <div className="logo">pautas<span>.</span></div>
+        <div className="logo">{db.config.agencia ? db.config.agencia.toLowerCase() : 'pautas'}<span>.</span></div>
         <nav className="nav">
           {NAV.map((n, i) =>
-            'grupo' in n ? (
-              <div key={i} className="grupo">{n.grupo}</div>
-            ) : (
+            'grupo' in n ? <div key={i} className="grupo">{n.grupo}</div> : (
               <Link key={n.href} href={n.href} className={(n.href === '/admin' ? path === '/admin' : path.startsWith(n.href)) ? 'on' : ''}>
                 <span>{n.label}</span>
                 {'badge' in n && pendientes > 0 && <span className="count" title="Anuncios sin cliente">{pendientes}</span>}
@@ -43,13 +64,33 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           )}
         </nav>
         <div className="pie">
-          Administrador · <Link href="/login">Salir</Link>
+          {usuario?.nombre || 'Administrador'}
+          <form action="/api/auth/logout" method="post" style={{ display: 'inline' }}> · <button className="btn btn-sm" style={{ border: 0, padding: 0, color: 'var(--brand)', background: 'none' }}>Salir</button></form>
         </div>
       </aside>
       <div className="main">
-        <div className="demo">Versión de prueba: los cambios se guardan solo en este navegador. Los anuncios son tus datos reales de los últimos 30 días; los topes, clientes y usuarios son de ejemplo.</div>
+        <div className="estado no-print">
+          <label className="small muted" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>Periodo
+            <select className="inp" style={{ width: 'auto', padding: '5px 8px' }} value={periodo} onChange={(e) => setPeriodo(e.target.value as Periodo)} aria-label="Periodo">
+              {Object.entries(PERIODOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </label>
+          <span className="small muted">
+            {cargando ? 'Cargando…' : est?.at ? <>Datos de Meta actualizados {hace(est.at)}{!est.ok && <span style={{ color: 'var(--bad)' }}> · falló la última vez: {est.mensaje}</span>}</> : 'Este periodo aún no tiene datos'}
+          </span>
+          <span style={{ flex: 1 }} />
+          {progreso ? <span className="small">{progreso}</span> : <button className="btn btn-sm" onClick={actualizar} disabled={!db.config.windsorConectado}>Actualizar ahora</button>}
+        </div>
+        {error && <div className="aviso bad">{error}</div>}
+        {!db.config.windsorConectado && listo && !error && <div className="aviso warn">Falta la variable WINDSOR_API_KEY en Vercel: sin ella no se pueden traer los anuncios.</div>}
+        {nunca && db.config.windsorConectado && !progreso && <div className="aviso warn">Aún no hay datos. Da clic en <b>Actualizar ahora</b> para traer tus anuncios (tarda 1–3 minutos la primera vez).</div>}
+        {erroresSync.length > 0 && <div className="aviso bad">Hubo problemas al actualizar:<ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{erroresSync.map((e, i) => <li key={i}>{e}</li>)}</ul></div>}
         {children}
       </div>
     </div>
   );
+}
+
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  return <ProveedorDatos><Estructura>{children}</Estructura></ProveedorDatos>;
 }

@@ -36,6 +36,10 @@ export interface UsuarioCliente {
   nombre: string;
   correo: string;
   activo: boolean;
+  /** Solo de ida: contraseña nueva a guardar (el servidor la cifra y nunca la devuelve). */
+  contrasena?: string;
+  /** Lo informa el servidor: si ya tiene contraseña. */
+  tieneContrasena?: boolean;
 }
 
 export interface Cliente {
@@ -60,7 +64,8 @@ export interface Anuncio {
   campana: string;
   conjunto: string;
   cuentaId: ID;
-  pagina: string;
+  pagina: string; // nombre de la página (o su ID si aún no tiene nombre)
+  paginaId?: string;
   objetivo: string;
   estado: 'activo' | 'pausado' | 'terminado';
   enlace?: string;
@@ -74,6 +79,10 @@ export interface Anuncio {
   reproducciones3s: number;
   thruplays: number;
   interacciones: number;
+  leads?: number;
+  mensajes?: number;
+  llamadas?: number;
+  calidad?: { calidad: string; interaccion: string; conversion: string };
 }
 
 /** Desglose por edad y sexo de un anuncio. */
@@ -127,9 +136,25 @@ export interface Configuracion {
   agencia: string;
   colorMarca: string;
   convencionNombres: string;
+  /** Lo informa el servidor según sus variables de entorno. */
   windsorConectado: boolean;
   metaConectado: boolean;
-  sincronizacionHora: string; // "03:00"
+  sincronizacionHora: string; // informativo: el cron real está en vercel.json
+}
+
+export interface Pagina {
+  id: ID;
+  nombre: string;
+}
+
+export type Periodo = 'last_7d' | 'last_14d' | 'last_30d' | 'last_90d' | 'this_monthT';
+
+export interface EstadoSync {
+  periodo: Periodo;
+  at: string | null;
+  ok: boolean;
+  mensaje: string;
+  filas: number;
 }
 
 export interface BaseDatos {
@@ -139,4 +164,5 @@ export interface BaseDatos {
   asignaciones: AsignacionManual[];
   plantillas: PlantillaReporte[];
   config: Configuracion;
+  paginas: Pagina[];
 }

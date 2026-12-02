@@ -1,0 +1,237 @@
+import 'server-only';
+import { q, tx } from './db';
+import type { Anuncio, DetalleAnuncio, FilaDesglose, Periodo } from '../tipos';
+
+/* =========================================================================
+ * WINDSOR → anuncios y desglose por edad/sexo, guardados por periodo.
+ * ========================================================================= */
+
+const CAMPOS_ANUNCIO = [
+  'account_id', 'account_name', 'account_currency', 'campaign_id', 'campaign', 'adset_name', 'ad_id', 'ad_name', 'objective',
+  'effective_status', 'effective_object_story_id', 'instagram_permalink_url',
+  'spend', 'impressions', 'reach', 'frequency', 'clicks',
+  'actions_video_view', 'video_thruplay_watched_actions_video_view', 'actions_post_engagement',
+  'actions_lead', 'actions_onsite_conversion_messaging_conversation_started_7d', 'actions_click_to_call_native_call_placed',
+  'quality_ranking', 'engagement_rate_ranking', 'conversion_rate_ranking',
+  'video_play_actions_video_view', 'video_p25_watched_actions_video_view', 'video_p50_watched_actions_video_view',
+  'video_p75_watched_actions_video_view', 'video_p95_watched_actions_video_view', 'video_p100_watched_actions_video_view',
+  'video_avg_time_watched_actions_video_view',
+];
+const CAMPOS_DESGLOSE = [
+  'account_id', 'ad_id', 'age', 'gender', 'spend', 'impressions', 'reach', 'clicks',
+  'video_thruplay_watched_actions_video_view', 'actions_lead', 'actions_onsite_conversion_messaging_conversation_started_7d',
+];
+
+type Fila = Record<string, unknown>;
+const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const idCuenta = (v: unknown) => String(v ?? '').replace(/^act_/, '');
+
+async function windsor(campos: string[], periodo: Periodo): Promise<Fila[]> {
+  const key = process.env.WINDSOR_API_KEY;
+  if (!key) throw new Error('Falta WINDSOR_API_KEY en Vercel.');
+  const base = process.env.WINDSOR_BASE_URL || 'https://connectors.windsor.ai';
+  const params = new URLSearchParams({ api_key: key, fields: campos.join(','), date_preset: periodo });
+  const res = await fetch(`${base}/facebook?${params}`, { cache: 'no-store', signal: AbortSignal.timeout(120_000) });
+  if (!res.ok) {
+    const txt = (await res.text().catch(() => '')).slice(0, 200);
+    throw new Error(`Windsor respondió ${res.status}${txt ? `: ${txt}` : ''}`);
+  }
+  const j = (await res.json()) as unknown;
+  if (Array.isArray(j)) return j as Fila[];
+  const o = j as { data?: unknown; error?: unknown };
+  if (o?.error) throw new Error(`Windsor: ${typeof o.error === 'string' ? o.error : JSON.stringify(o.error)}`);
+  return Array.isArray(o?.data) ? (o.data as Fila[]) : [];
+}
+
+const ESTADO: Record<string, Anuncio['estado']> = { ACTIVE: 'activo', PAUSED: 'pausado', CAMPAIGN_PAUSED: 'pausado', ADSET_PAUSED: 'pausado' };
+const OBJETIVO: Record<string, string> = {
+  OUTCOME_ENGAGEMENT: 'Interacción', OUTCOME_AWARENESS: 'Reconocimiento', OUTCOME_TRAFFIC: 'Tráfico',
+  OUTCOME_LEADS: 'Clientes potenciales', OUTCOME_SALES: 'Ventas', OUTCOME_APP_PROMOTION: 'Promoción de app',
+};
+const RANK: Record<string, string> = {
+  ABOVE_AVERAGE: 'Superior al promedio', AVERAGE: 'Promedio', BELOW_AVERAGE_35: 'Inferior (35% más bajo)',
+  BELOW_AVERAGE_20: 'Inferior (20% más bajo)', BELOW_AVERAGE_10: 'Inferior (10% más bajo)', UNKNOWN: '—',
+};
+
+/** Qué cuenta como "resultado" para cada anuncio. */
+function tipoResultado(f: Fila): { tipo: string; campo: string } {
+  if (n(f.video_thruplay_watched_actions_video_view) > 0) return { tipo: 'ThruPlay', campo: 'video_thruplay_watched_actions_video_view' };
+  if (n(f.actions_lead) > 0) return { tipo: 'Lead', campo: 'actions_lead' };
+  if (n(f.actions_onsite_conversion_messaging_conversation_started_7d) > 0) return { tipo: 'Conversación', campo: 'actions_onsite_conversion_messaging_conversation_started_7d' };
+  return { tipo: 'Alcance', campo: 'reach' };
+}
+
+const EDADES = new Set(['18-24', '25-34', '35-44', '45-54', '55-64', '65+']);
+const SEXO: Record<string, FilaDesglose['sexo']> = { male: 'Hombre', female: 'Mujer' };
+
+export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: number }> {
+  try {
+    const [ads, desg] = await Promise.all([windsor(CAMPOS_ANUNCIO, periodo), windsor(CAMPOS_DESGLOSE, periodo)]);
+    const conGasto = ads.filter((f) => f.ad_id && n(f.spend) > 0);
+
+    // Varias filas del mismo anuncio (raro) se suman.
+    const porId = new Map<string, Fila>();
+    for (const f of conGasto) {
+      const id = String(f.ad_id);
+      const prev = porId.get(id);
+      if (!prev) porId.set(id, { ...f });
+      else for (const k of Object.keys(f)) if (typeof f[k] === 'number' && !['frequency', 'video_avg_time_watched_actions_video_view'].includes(k)) prev[k] = n(prev[k]) + n(f[k]);
+    }
+
+    const anuncios: Anuncio[] = [];
+    const detalles: Record<string, DetalleAnuncio> = {};
+    const cuentas = new Map<string, { nombre: string; moneda: string }>();
+    const paginas = new Set<string>();
+
+    for (const [id, f] of porId) {
+      const story = String(f.effective_object_story_id ?? '');
+      const paginaId = story.includes('_') ? story.split('_')[0] : '';
+      if (paginaId) paginas.add(paginaId);
+      const enlace = /^\d+_\d+$/.test(story) ? `https://www.facebook.com/${story}` : (typeof f.instagram_permalink_url === 'string' && f.instagram_permalink_url.startsWith('https://') ? f.instagram_permalink_url : undefined);
+      const cuentaId = idCuenta(f.account_id);
+      cuentas.set(cuentaId, { nombre: String(f.account_name ?? cuentaId), moneda: String(f.account_currency ?? 'MXN') });
+      const tr = tipoResultado(f);
+      anuncios.push({
+        id, nombre: String(f.ad_name ?? ''), campana: String(f.campaign ?? ''), conjunto: String(f.adset_name ?? ''), cuentaId,
+        pagina: paginaId || '—', paginaId: paginaId || undefined,
+        objetivo: OBJETIVO[String(f.objective)] ?? String(f.objective ?? ''),
+        estado: ESTADO[String(f.effective_status)] ?? 'terminado', enlace,
+        inversion: r2(n(f.spend)), impresiones: n(f.impressions), alcance: n(f.reach), frecuencia: r2(n(f.frequency)), clics: n(f.clicks),
+        resultados: n(f[tr.campo]), tipoResultado: tr.tipo,
+        reproducciones3s: n(f.actions_video_view), thruplays: n(f.video_thruplay_watched_actions_video_view), interacciones: n(f.actions_post_engagement),
+        leads: n(f.actions_lead), mensajes: n(f.actions_onsite_conversion_messaging_conversation_started_7d), llamadas: n(f.actions_click_to_call_native_call_placed),
+        calidad: { calidad: RANK[String(f.quality_ranking)] ?? '—', interaccion: RANK[String(f.engagement_rate_ranking)] ?? '—', conversion: RANK[String(f.conversion_rate_ranking)] ?? '—' },
+      });
+      detalles[id] = {
+        pagina: paginaId, enlace: enlace ?? '', tipoResultado: tr.tipo, inicio: '', fin: '', presupuesto: 0,
+        video: {
+          p25: n(f.video_p25_watched_actions_video_view), p50: n(f.video_p50_watched_actions_video_view), p75: n(f.video_p75_watched_actions_video_view),
+          p95: n(f.video_p95_watched_actions_video_view), p100: n(f.video_p100_watched_actions_video_view),
+          reproducciones: n(f.video_play_actions_video_view) || n(f.actions_video_view), tiempoPromedio: r2(n(f.video_avg_time_watched_actions_video_view)),
+        },
+        desglose: [],
+      };
+    }
+
+    for (const d of desg) {
+      const id = String(d.ad_id ?? '');
+      const det = detalles[id];
+      const edad = String(d.age ?? '');
+      if (!det || !EDADES.has(edad)) continue;
+      const a = porId.get(id)!;
+      const campo = tipoResultado(a).campo;
+      det.desglose.push({ edad, sexo: SEXO[String(d.gender)] ?? 'Sin dato', gasto: r2(n(d.spend)), resultados: n(d[campo]), impresiones: n(d.impressions), alcance: n(d.reach) });
+    }
+
+    await tx(async (db) => {
+      await db.query('DELETE FROM anuncios WHERE periodo = $1', [periodo]);
+      await db.query('DELETE FROM detalles WHERE periodo = $1', [periodo]);
+      if (anuncios.length) {
+        await db.query(`INSERT INTO anuncios (periodo, id, datos) SELECT $1, x->>'id', x FROM jsonb_array_elements($2::jsonb) x`, [periodo, JSON.stringify(anuncios)]);
+        await db.query(`INSERT INTO detalles (periodo, id, datos) SELECT $1, k, v FROM jsonb_each($2::jsonb) AS t(k, v)`, [periodo, JSON.stringify(detalles)]);
+      }
+      for (const [id, c] of cuentas) {
+        await db.query('INSERT INTO cuentas (id, nombre, moneda) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET nombre = $2, moneda = $3', [id, c.nombre, c.moneda]);
+      }
+      for (const p of paginas) await db.query('INSERT INTO paginas (id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [p]);
+      await db.query(
+        `INSERT INTO sync_log (periodo, at, ok, mensaje, filas) VALUES ($1, now(), true, $2, $3)
+         ON CONFLICT (periodo) DO UPDATE SET at = now(), ok = true, mensaje = $2, filas = $3`,
+        [periodo, `${anuncios.length} anuncios`, anuncios.length],
+      );
+    });
+    return { filas: anuncios.length };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await q(
+      `INSERT INTO sync_log (periodo, at, ok, mensaje) VALUES ($1, now(), false, $2)
+       ON CONFLICT (periodo) DO UPDATE SET at = now(), ok = false, mensaje = $2`,
+      [periodo, msg.slice(0, 300)],
+    ).catch(() => {});
+    throw e;
+  }
+}
+
+/* =========================================================================
+ * META (opcional, con META_ACCESS_TOKEN) → límite diario, comprometido, gasto de hoy,
+ * estado de la cuenta y nombres de páginas.
+ * ========================================================================= */
+
+async function graph<T>(ruta: string, params: Record<string, string> = {}): Promise<T> {
+  const token = process.env.META_ACCESS_TOKEN!;
+  const ver = process.env.META_API_VERSION || 'v25.0';
+  const u = new URL(`https://graph.facebook.com/${ver}/${ruta}`);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  const res = await fetch(u, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(30_000) });
+  const j = (await res.json()) as T & { error?: { message?: string } };
+  if (!res.ok || j.error) throw new Error(`Meta: ${j.error?.message ?? res.status}`);
+  return j;
+}
+
+async function todas<T>(ruta: string, params: Record<string, string>): Promise<T[]> {
+  const out: T[] = [];
+  let r = await graph<{ data: T[]; paging?: { cursors?: { after?: string }; next?: string } }>(ruta, { ...params, limit: '200' });
+  out.push(...r.data);
+  for (let i = 0; i < 20 && r.paging?.next && r.paging.cursors?.after; i++) {
+    r = await graph(ruta, { ...params, limit: '200', after: r.paging.cursors.after });
+    out.push(...r.data);
+  }
+  return out;
+}
+
+const diasRestantes = (fin?: string) => {
+  if (!fin) return 30; // sin fecha de fin: se reparte en 30 días
+  const d = Math.ceil((Date.parse(fin) - Date.now()) / 86400000);
+  return Number.isFinite(d) && d > 0 ? d : 1;
+};
+const ESTADO_CUENTA: Record<number, string> = { 1: 'activa', 2: 'deshabilitada', 101: 'deshabilitada' };
+
+export async function sincronizarMeta(): Promise<{ cuentas: number; errores: string[] }> {
+  if (!process.env.META_ACCESS_TOKEN) return { cuentas: 0, errores: ['META_ACCESS_TOKEN no configurado'] };
+  const cuentas = await q<{ id: string; origen_limite: string }>('SELECT id, origen_limite FROM cuentas');
+  const errores: string[] = [];
+  const activos = JSON.stringify(['ACTIVE']);
+
+  for (const c of cuentas) {
+    try {
+      const info = await graph<{ account_status?: number; adtrust_dsl?: number | string; currency?: string }>(`act_${c.id}`, { fields: 'account_status,adtrust_dsl,currency' });
+      type Presu = { id: string; daily_budget?: string; lifetime_budget?: string; budget_remaining?: string; stop_time?: string; end_time?: string; campaign_id?: string };
+      const camps = await todas<Presu>(`act_${c.id}/campaigns`, { fields: 'daily_budget,lifetime_budget,budget_remaining,stop_time', effective_status: activos });
+      const sets = await todas<Presu>(`act_${c.id}/adsets`, { fields: 'daily_budget,lifetime_budget,budget_remaining,end_time,campaign_id', effective_status: activos });
+      const conPresupuesto = new Set(camps.filter((x) => n(x.daily_budget) > 0 || n(x.lifetime_budget) > 0).map((x) => x.id));
+      let comprometido = 0;
+      for (const x of camps) {
+        if (n(x.daily_budget) > 0) comprometido += n(x.daily_budget) / 100;
+        else if (n(x.lifetime_budget) > 0) comprometido += n(x.budget_remaining) / 100 / diasRestantes(x.stop_time);
+      }
+      for (const x of sets) {
+        if (x.campaign_id && conPresupuesto.has(x.campaign_id)) continue; // ya contado a nivel campaña (CBO)
+        if (n(x.daily_budget) > 0) comprometido += n(x.daily_budget) / 100;
+        else if (n(x.lifetime_budget) > 0) comprometido += n(x.budget_remaining) / 100 / diasRestantes(x.end_time);
+      }
+      const hoy = await graph<{ data: { spend?: string }[] }>(`act_${c.id}/insights`, { fields: 'spend', date_preset: 'today' });
+      const dsl = n(info.adtrust_dsl);
+      await q(
+        `UPDATE cuentas SET comprometido_diario = $2, comprometido_origen = 'meta', gasto_hoy = $3,
+           estado = $4, limite_diario = CASE WHEN origen_limite = 'meta' THEN $5 ELSE limite_diario END,
+           moneda = COALESCE($6, moneda), actualizado = now() WHERE id = $1`,
+        [c.id, r2(comprometido), r2(n(hoy.data?.[0]?.spend)), ESTADO_CUENTA[n(info.account_status)] ?? 'restringida', dsl > 0 ? dsl : null, info.currency ?? null],
+      );
+    } catch (e) {
+      errores.push(`${c.id}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  // Nombres de páginas que aún no tienen nombre
+  try {
+    const sinNombre = await q<{ id: string }>("SELECT id FROM paginas WHERE nombre = '' LIMIT 50");
+    if (sinNombre.length) {
+      const r = await graph<Record<string, { name?: string }>>('', { ids: sinNombre.map((p) => p.id).join(','), fields: 'name' });
+      for (const [id, v] of Object.entries(r)) if (v?.name) await q('UPDATE paginas SET nombre = $2 WHERE id = $1 AND nombre = \'\'', [id, v.name]);
+    }
+  } catch (e) {
+    errores.push(`páginas: ${e instanceof Error ? e.message : e}`);
+  }
+  return { cuentas: cuentas.length, errores };
+}

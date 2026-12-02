@@ -8,7 +8,7 @@ const hoy = () => new Date().toISOString().slice(0, 10);
 const mas = (d: number) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
 
 export default function Planificador() {
-  const { db } = useDatos();
+  const { db, periodo } = useDatos();
   const [s, setS] = useState<SolicitudPauta>({ clienteId: db.clientes[0]?.id ?? '', presupuesto: 5000, tipo: 'total', inicio: hoy(), fin: mas(6), objetivo: 'Interacción' });
   const recs = useMemo(() => recomendarCuentas(db, s), [db, s]);
   const dias = diasEntre(s.inicio, s.fin);
@@ -23,7 +23,7 @@ export default function Planificador() {
           <h2>Pauta nueva</h2>
           <div className="form" style={{ marginTop: 12 }}>
             <label className="campo">Cliente<select value={s.clienteId} onChange={(e) => setS({ ...s, clienteId: e.target.value })}><option value="">—</option>{db.clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
-            <label className="campo">Objetivo<select value={s.objetivo} onChange={(e) => setS({ ...s, objetivo: e.target.value as SolicitudPauta['objetivo'] })}><option>Interacción</option><option>Reconocimiento</option><option>Cualquiera</option></select></label>
+            <label className="campo">Objetivo<select value={s.objetivo} onChange={(e) => setS({ ...s, objetivo: e.target.value })}>{['Interacción', 'Reconocimiento', 'Tráfico', 'Clientes potenciales', 'Ventas', 'Cualquiera'].map((o) => <option key={o}>{o}</option>)}</select></label>
             <label className="campo">Tipo de presupuesto<select value={s.tipo} onChange={(e) => setS({ ...s, tipo: e.target.value as SolicitudPauta['tipo'] })}><option value="total">Total (de toda la campaña)</option><option value="diario">Diario</option></select></label>
             <label className="campo">Presupuesto (MXN)<input type="number" min={0} step={500} value={s.presupuesto} onChange={(e) => setS({ ...s, presupuesto: Number(e.target.value) || 0 })} /></label>
             <label className="campo">Inicio<input type="date" value={s.inicio} onChange={(e) => setS({ ...s, inicio: e.target.value })} /></label>
@@ -34,7 +34,7 @@ export default function Planificador() {
 
         <section className="card">
           <h2>Recomendación</h2>
-          <p className="ayuda" style={{ marginTop: 0 }}>Orden: primero que quepa en el espacio libre diario, luego que quede holgura, luego mejor costo histórico con ese objetivo. Es una sugerencia; tú decides.</p>
+          <p className="ayuda" style={{ marginTop: 0 }}>Orden: primero que quepa en el espacio libre diario, luego que quede holgura, luego mejor costo histórico con ese objetivo (según el periodo elegido arriba). Es una sugerencia; tú decides.</p>
           {recs.map((r, i) => (
             <div key={r.cuenta.id} className={`rec${i === 0 && r.cabe ? ' top' : ''}`}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>

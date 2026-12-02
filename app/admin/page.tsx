@@ -3,9 +3,10 @@ import Link from 'next/link';
 import { useDatos } from '@/lib/store';
 import { anunciosDeCliente, espacioLibre, fint, fmt, resolverAnuncio, totales, usoPct } from '@/lib/logica';
 import { Barras, Medidor, Tile } from '@/components/ui';
+import { PERIODOS } from '@/lib/defaults';
 
 export default function AdminInicio() {
-  const { db } = useDatos();
+  const { db, periodo } = useDatos();
   const t = totales(db.anuncios);
   const resol = db.anuncios.map((a) => ({ a, r: resolverAnuncio(a, db.clientes, db.asignaciones) }));
   const sinCliente = resol.filter((x) => x.r.origen === 'sin-cliente');
@@ -22,7 +23,7 @@ export default function AdminInicio() {
 
   return (
     <>
-      <div className="barra"><h1>Inicio</h1><span className="muted">Últimos 30 días</span></div>
+      <div className="barra"><h1>Inicio</h1><span className="muted">{PERIODOS[periodo]}</span></div>
       <div className="contenido">
         <div className="tiles">
           <Tile label="Inversión total" value={fmt(t.inversion)} note={`${t.anuncios} anuncios`} />

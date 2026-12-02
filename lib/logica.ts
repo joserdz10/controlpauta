@@ -7,7 +7,7 @@ import type { Anuncio, AsignacionManual, BaseDatos, Cliente, CuentaPublicitaria,
 export const ETIQUETA_REGLA: Record<ReglaAsignacion['tipo'], string> = {
   prefijo: 'El nombre del anuncio empieza con',
   contiene: 'El nombre del anuncio contiene',
-  pagina: 'La página de Facebook es',
+  pagina: 'La página de Facebook es (nombre o ID)',
   campana: 'El nombre de la campaña contiene',
 };
 
@@ -19,7 +19,7 @@ export function cumpleRegla(a: Anuncio, r: ReglaAsignacion): boolean {
   switch (r.tipo) {
     case 'prefijo': return norm(a.nombre).startsWith(v);
     case 'contiene': return norm(a.nombre).includes(v);
-    case 'pagina': return norm(a.pagina) === v;
+    case 'pagina': return norm(a.pagina) === v || norm(a.paginaId ?? '') === v;
     case 'campana': return norm(a.campana).includes(v);
   }
 }
@@ -75,7 +75,7 @@ export interface SolicitudPauta {
   tipo: 'diario' | 'total';
   inicio: string;
   fin: string;
-  objetivo: 'Interacción' | 'Reconocimiento' | 'Cualquiera';
+  objetivo: string; // 'Cualquiera' o el objetivo de Meta en español
 }
 
 export interface Recomendacion {

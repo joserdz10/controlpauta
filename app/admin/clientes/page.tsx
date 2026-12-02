@@ -1,10 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { useDatos } from '@/lib/store';
+import { PERIODOS } from '@/lib/defaults';
 import { anunciosDeCliente, ETIQUETA_REGLA, fmt, totales } from '@/lib/logica';
 
 export default function Clientes() {
-  const { db } = useDatos();
+  const { db, periodo } = useDatos();
   return (
     <>
       <div className="barra">
@@ -17,7 +18,7 @@ export default function Clientes() {
         ) : (
           <div className="tw">
             <table>
-              <thead><tr><th className="l">Cliente</th><th className="l">Cómo se reconocen sus anuncios</th><th className="l">Cuentas</th><th>Usuarios</th><th>Anuncios</th><th>Inversión 30 d</th><th className="l">Estado</th><th></th></tr></thead>
+              <thead><tr><th className="l">Cliente</th><th className="l">Cómo se reconocen sus anuncios</th><th className="l">Cuentas</th><th>Usuarios</th><th>Anuncios</th><th>Inversión ({PERIODOS[periodo].toLowerCase()})</th><th className="l">Estado</th><th></th></tr></thead>
               <tbody>
                 {db.clientes.map((c) => {
                   const ads = anunciosDeCliente(db, c.id);

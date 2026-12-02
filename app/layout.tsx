@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import './globals.css';
-import { ProveedorDatos } from '@/lib/store';
 
 export const metadata: Metadata = {
   title: 'Pautas · Plataforma',
@@ -11,9 +10,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="es-MX">
-      <body>
-        <ProveedorDatos>{children}</ProveedorDatos>
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

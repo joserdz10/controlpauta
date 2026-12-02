@@ -9,7 +9,8 @@ type Filtro = 'todos' | Origen;
 
 function Anuncios() {
   const params = useSearchParams();
-  const { db, asignar, quitarAsignacion } = useDatos();
+  const { db, asignar, quitarAsignaciones } = useDatos();
+  const [msg, setMsg] = useState('');
   const [filtro, setFiltro] = useState<Filtro>((params.get('f') as Filtro) || 'todos');
   const [cuenta, setCuenta] = useState('');
   const [cliente, setCliente] = useState('');
@@ -30,11 +31,14 @@ function Anuncios() {
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const todosSel = visibles.length > 0 && visibles.every((x) => sel.has(x.a.id));
 
-  function aplicar() {
+  async function aplicar() {
     if (!sel.size || !destino) return;
-    asignar([...sel], destino === '__ignorar' ? null : destino);
-    setSel(new Set());
-    setDestino('');
+    try { await asignar([...sel], destino === '__ignorar' ? null : destino); setSel(new Set()); setDestino(''); setMsg(''); }
+    catch (e) { setMsg(e instanceof Error ? e.message : 'No se pudo guardar'); }
+  }
+  async function aReglas() {
+    try { await quitarAsignaciones([...sel]); setSel(new Set()); setMsg(''); }
+    catch (e) { setMsg(e instanceof Error ? e.message : 'No se pudo guardar'); }
   }
 
   const FILTROS: [Filtro, string][] = [
@@ -63,7 +67,8 @@ function Anuncios() {
             <option value="__ignorar">No es de ningún cliente (ignorar)</option>
           </select>
           <button className="btn btn-p" disabled={!sel.size || !destino} onClick={aplicar}>Aplicar</button>
-          {sel.size > 0 && <button className="btn" onClick={() => { sel.forEach((id) => quitarAsignacion(id)); setSel(new Set()); }}>Volver a reglas</button>}
+          {sel.size > 0 && <button className="btn" onClick={aReglas}>Volver a reglas</button>}
+          {msg && <span className="small" style={{ color: 'var(--bad)' }}>{msg}</span>}
         </div>
 
         <div className="tw">

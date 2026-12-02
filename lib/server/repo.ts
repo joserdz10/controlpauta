@@ -1,0 +1,184 @@
+import 'server-only';
+import bcrypt from 'bcryptjs';
+import { q, tx } from './db';
+import type { Anuncio, BaseDatos, Cliente, Configuracion, CuentaPublicitaria, DetalleAnuncio, EstadoSync, Pagina, Periodo, PlantillaReporte } from '../tipos';
+import { PERIODOS } from '../defaults';
+
+const num = (v: unknown) => (v == null ? null : Number(v));
+export const metaConfigurado = () => !!process.env.META_ACCESS_TOKEN;
+export const windsorConfigurado = () => !!process.env.WINDSOR_API_KEY;
+
+/* ---------- Lectura ---------- */
+
+export async function leerCuentas(): Promise<CuentaPublicitaria[]> {
+  const rows = await q<Record<string, unknown>>('SELECT * FROM cuentas ORDER BY nombre');
+  return rows.map((r) => ({
+    id: String(r.id), nombre: String(r.nombre), moneda: String(r.moneda),
+    limiteDiario: num(r.limite_diario), origenLimite: r.origen_limite as CuentaPublicitaria['origenLimite'],
+    comprometidoDiario: Number(r.comprometido_diario) || 0, gastoHoy: Number(r.gasto_hoy) || 0,
+    estado: r.estado as CuentaPublicitaria['estado'], notas: (r.notas as string) ?? undefined,
+  }));
+}
+
+export async function leerClientes(): Promise<Cliente[]> {
+  const cs = await q<Record<string, unknown>>('SELECT * FROM clientes ORDER BY nombre');
+  const us = await q<Record<string, unknown>>("SELECT id, cliente_id, nombre, correo, activo, hash IS NOT NULL AS tiene FROM usuarios WHERE rol = 'cliente' ORDER BY creado");
+  return cs.map((c) => ({
+    id: String(c.id), nombre: String(c.nombre), contacto: String(c.contacto), telefono: String(c.telefono), color: String(c.color),
+    activo: Boolean(c.activo), cuentas: (c.cuentas as string[]) ?? [], reglas: (c.reglas as Cliente['reglas']) ?? [],
+    plantillaReporte: String(c.plantilla), notas: (c.notas as string) ?? '',
+    usuarios: us.filter((u) => u.cliente_id === c.id).map((u) => ({ id: String(u.id), nombre: String(u.nombre), correo: String(u.correo), activo: Boolean(u.activo), tieneContrasena: Boolean(u.tiene) })),
+  }));
+}
+
+export async function leerAnuncios(periodo: Periodo): Promise<Anuncio[]> {
+  const rows = await q<{ datos: Anuncio }>('SELECT datos FROM anuncios WHERE periodo = $1', [periodo]);
+  const paginas = await leerPaginas();
+  const nombre = new Map(paginas.filter((p) => p.nombre).map((p) => [p.id, p.nombre]));
+  return rows.map((r) => ({ ...r.datos, pagina: (r.datos.paginaId && nombre.get(r.datos.paginaId)) || r.datos.pagina }));
+}
+
+export async function leerDetalles(periodo: Periodo, ids?: string[]): Promise<Record<string, DetalleAnuncio>> {
+  const rows = ids
+    ? await q<{ id: string; datos: DetalleAnuncio }>('SELECT id, datos FROM detalles WHERE periodo = $1 AND id = ANY($2)', [periodo, ids])
+    : await q<{ id: string; datos: DetalleAnuncio }>('SELECT id, datos FROM detalles WHERE periodo = $1', [periodo]);
+  return Object.fromEntries(rows.map((r) => [r.id, r.datos]));
+}
+
+export async function leerPaginas(): Promise<Pagina[]> {
+  return q<Pagina>('SELECT id, nombre FROM paginas ORDER BY nombre, id');
+}
+
+export async function leerConfig(): Promise<Configuracion> {
+  const [r] = await q<{ datos: Configuracion }>('SELECT datos FROM config WHERE id = 1');
+  return { ...r.datos, windsorConectado: windsorConfigurado(), metaConectado: metaConfigurado() };
+}
+
+export async function leerPlantillas(): Promise<PlantillaReporte[]> {
+  const rows = await q<{ datos: PlantillaReporte }>('SELECT datos FROM plantillas ORDER BY id');
+  return rows.map((r) => r.datos);
+}
+
+export async function leerEstadoSync(): Promise<EstadoSync[]> {
+  const rows = await q<{ periodo: Periodo; at: Date | null; ok: boolean; mensaje: string; filas: number }>('SELECT * FROM sync_log');
+  return (Object.keys(PERIODOS) as Periodo[]).map((p) => {
+    const r = rows.find((x) => x.periodo === p);
+    return { periodo: p, at: r?.at ? new Date(r.at).toISOString() : null, ok: r?.ok ?? false, mensaje: r?.mensaje ?? 'Aún no se sincroniza', filas: r?.filas ?? 0 };
+  });
+}
+
+export async function leerBase(periodo: Periodo): Promise<BaseDatos> {
+  const [cuentas, clientes, anuncios, asignaciones, plantillas, config, paginas] = await Promise.all([
+    leerCuentas(), leerClientes(), leerAnuncios(periodo),
+    q<{ anuncio_id: string; cliente_id: string | null; fecha: Date }>('SELECT * FROM asignaciones'),
+    leerPlantillas(), leerConfig(), leerPaginas(),
+  ]);
+  return {
+    cuentas, clientes, anuncios, plantillas, config, paginas,
+    asignaciones: asignaciones.map((a) => ({ anuncioId: a.anuncio_id, clienteId: a.cliente_id, fecha: new Date(a.fecha).toISOString() })),
+  };
+}
+
+/* ---------- Escritura ---------- */
+
+const ID_OK = /^[a-zA-Z0-9_-]{1,64}$/;
+const CORREO_OK = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+export class ErrorValidacion extends Error {}
+
+export async function guardarCliente(c: Cliente): Promise<void> {
+  if (!ID_OK.test(c.id)) throw new ErrorValidacion('ID de cliente inválido.');
+  if (!c.nombre?.trim()) throw new ErrorValidacion('El cliente necesita nombre.');
+  const reglas = (c.reglas ?? []).filter((r) => r.valor?.trim()).map((r) => ({ id: String(r.id), tipo: r.tipo, valor: r.valor.trim().slice(0, 200) }));
+  if (!reglas.length) throw new ErrorValidacion('Agrega al menos una regla para reconocer sus anuncios.');
+  if (reglas.some((r) => !['prefijo', 'contiene', 'pagina', 'campana'].includes(r.tipo))) throw new ErrorValidacion('Tipo de regla inválido.');
+  const usuarios = (c.usuarios ?? []).map((u) => ({ ...u, correo: u.correo.trim().toLowerCase() }));
+  for (const u of usuarios) {
+    if (!ID_OK.test(u.id)) throw new ErrorValidacion('ID de usuario inválido.');
+    if (!CORREO_OK.test(u.correo)) throw new ErrorValidacion(`Correo inválido: ${u.correo || '(vacío)'}`);
+    if (u.contrasena && u.contrasena.length < 8) throw new ErrorValidacion(`La contraseña de ${u.correo} debe tener al menos 8 caracteres.`);
+  }
+  if (new Set(usuarios.map((u) => u.correo)).size !== usuarios.length) throw new ErrorValidacion('Hay correos repetidos.');
+
+  await tx(async (db) => {
+    await db.query(
+      `INSERT INTO clientes (id, nombre, contacto, telefono, color, activo, cuentas, reglas, plantilla, notas)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ON CONFLICT (id) DO UPDATE SET nombre=$2, contacto=$3, telefono=$4, color=$5, activo=$6, cuentas=$7, reglas=$8, plantilla=$9, notas=$10`,
+      [c.id, c.nombre.trim(), c.contacto ?? '', c.telefono ?? '', /^#[0-9a-fA-F]{6}$/.test(c.color) ? c.color : '#3d5afe', !!c.activo,
+        JSON.stringify((c.cuentas ?? []).map(String)), JSON.stringify(reglas), c.plantillaReporte || 'p-video', c.notas ?? ''],
+    );
+    // Usuarios: los que ya no están se borran; los nuevos necesitan contraseña.
+    const ids = usuarios.map((u) => u.id);
+    await db.query("DELETE FROM usuarios WHERE cliente_id = $1 AND rol = 'cliente' AND NOT (id = ANY($2))", [c.id, ids]);
+    for (const u of usuarios) {
+      const { rows } = await db.query('SELECT id, cliente_id, rol FROM usuarios WHERE id = $1 OR correo = $2', [u.id, u.correo]);
+      const otro = rows.find((r) => r.id !== u.id);
+      if (otro) throw new ErrorValidacion(`El correo ${u.correo} ya lo usa otro usuario.`);
+      const existe = rows.find((r) => r.id === u.id);
+      if (existe && existe.cliente_id !== c.id) throw new ErrorValidacion('Usuario inválido.');
+      const hash = u.contrasena ? await bcrypt.hash(u.contrasena, 10) : null;
+      if (!existe) {
+        if (!hash) throw new ErrorValidacion(`Ponle contraseña al usuario nuevo ${u.correo}.`);
+        await db.query("INSERT INTO usuarios (id, cliente_id, rol, nombre, correo, hash, activo) VALUES ($1,$2,'cliente',$3,$4,$5,$6)", [u.id, c.id, u.nombre ?? '', u.correo, hash, !!u.activo]);
+      } else {
+        await db.query('UPDATE usuarios SET nombre=$2, correo=$3, activo=$4, hash=COALESCE($5, hash) WHERE id=$1', [u.id, u.nombre ?? '', u.correo, !!u.activo, hash]);
+      }
+    }
+  });
+}
+
+export async function borrarCliente(id: string) {
+  await q('DELETE FROM clientes WHERE id = $1', [id]);
+}
+
+export async function asignar(ids: string[], clienteId: string | null) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > 1000) throw new ErrorValidacion('Selecciona anuncios.');
+  if (clienteId) {
+    const [c] = await q('SELECT id FROM clientes WHERE id = $1', [clienteId]);
+    if (!c) throw new ErrorValidacion('Cliente no existe.');
+  }
+  await q(
+    `INSERT INTO asignaciones (anuncio_id, cliente_id, fecha) SELECT x, $2, now() FROM unnest($1::text[]) x
+     ON CONFLICT (anuncio_id) DO UPDATE SET cliente_id = EXCLUDED.cliente_id, fecha = now()`,
+    [ids.map(String), clienteId],
+  );
+}
+
+export async function quitarAsignaciones(ids: string[]) {
+  await q('DELETE FROM asignaciones WHERE anuncio_id = ANY($1)', [ids.map(String)]);
+}
+
+export async function guardarCuenta(c: CuentaPublicitaria) {
+  const limite = c.limiteDiario == null || c.limiteDiario === ('' as unknown) ? null : Number(c.limiteDiario);
+  if (limite != null && (!Number.isFinite(limite) || limite < 0)) throw new ErrorValidacion('Límite inválido.');
+  if (!['activa', 'restringida', 'deshabilitada'].includes(c.estado)) throw new ErrorValidacion('Estado inválido.');
+  const origen = c.origenLimite === 'meta' && metaConfigurado() ? 'meta' : 'manual';
+  await q(
+    `UPDATE cuentas SET limite_diario = CASE WHEN $3 = 'meta' THEN limite_diario ELSE $2 END, origen_limite = $3,
+       comprometido_diario = CASE WHEN comprometido_origen = 'meta' THEN comprometido_diario ELSE $4 END,
+       estado = $5, notas = $6, actualizado = now() WHERE id = $1`,
+    [c.id, limite, origen, Math.max(Number(c.comprometidoDiario) || 0, 0), c.estado, c.notas ?? ''],
+  );
+}
+
+export async function guardarPlantilla(p: PlantillaReporte) {
+  if (!ID_OK.test(p.id) || !p.nombre?.trim()) throw new ErrorValidacion('Formato inválido.');
+  const limpia: PlantillaReporte = { id: p.id, nombre: p.nombre.trim(), metricaPrincipal: p.metricaPrincipal, secciones: p.secciones };
+  await q('INSERT INTO plantillas (id, datos) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET datos = $2', [p.id, limpia]);
+}
+
+export async function guardarConfig(c: Partial<Configuracion>) {
+  const actual = await leerConfig();
+  const nuevo = {
+    agencia: (c.agencia ?? actual.agencia).slice(0, 80),
+    colorMarca: /^#[0-9a-fA-F]{6}$/.test(c.colorMarca ?? '') ? c.colorMarca : actual.colorMarca,
+    convencionNombres: (c.convencionNombres ?? actual.convencionNombres).slice(0, 200),
+    sincronizacionHora: actual.sincronizacionHora,
+  };
+  await q('UPDATE config SET datos = $1 WHERE id = 1', [nuevo]);
+}
+
+export async function guardarPaginas(ps: Pagina[]) {
+  for (const p of ps) await q('INSERT INTO paginas (id, nombre) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET nombre = $2', [String(p.id), (p.nombre ?? '').slice(0, 120)]);
+}

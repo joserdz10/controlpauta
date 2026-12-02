@@ -5,22 +5,27 @@ import { useSearchParams } from 'next/navigation';
 import { useDatos } from '@/lib/store';
 import type { PlantillaReporte, SeccionReporte } from '@/lib/tipos';
 import { anunciosDeCliente, nuevoId } from '@/lib/logica';
+import { PERIODOS } from '@/lib/defaults';
 import Reporte from '@/components/Reporte';
 
 const SECCIONES: [SeccionReporte, string][] = [
   ['resumen', 'Resumen e indicadores'], ['edadSexo', 'Edad y sexo'], ['video', 'Retención de video'],
   ['calidad', 'Clasificaciones de calidad'], ['anuncios', 'Tabla por anuncio'], ['enlaces', 'Enlace a cada anuncio'],
 ];
-const PERIODOS = ['Últimos 7 días', 'Últimos 14 días', 'Últimos 30 días', 'Mes pasado', 'Personalizado'];
 
 function Reportes() {
   const params = useSearchParams();
-  const { db, guardarPlantilla } = useDatos();
-  const [clienteId, setClienteId] = useState(params.get('cliente') ?? db.clientes[0]?.id ?? '');
-  const [periodo, setPeriodo] = useState('Últimos 30 días');
+  const { db, detalles, sync, periodo, guardarPlantilla } = useDatos();
+  const [clienteId, setClienteId] = useState(params.get('cliente') ?? '');
   const [editando, setEditando] = useState<PlantillaReporte | null>(null);
-  const cliente = db.clientes.find((c) => c.id === clienteId);
+  const [err, setErr] = useState('');
+  const cliente = db.clientes.find((c) => c.id === clienteId) ?? db.clientes[0];
   const plantilla = db.plantillas.find((p) => p.id === cliente?.plantillaReporte) ?? db.plantillas[0];
+
+  async function guardar() {
+    if (!editando) return;
+    try { await guardarPlantilla(editando); setEditando(null); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo guardar'); }
+  }
 
   return (
     <>
@@ -29,16 +34,13 @@ function Reportes() {
         <div className="acciones">
           <button className="btn" onClick={() => setEditando({ id: nuevoId('p'), nombre: 'Nuevo formato', metricaPrincipal: 'resultados', secciones: ['resumen', 'anuncios'] })}>+ Formato</button>
           {plantilla && <button className="btn" onClick={() => setEditando(structuredClone(plantilla))}>Editar formato</button>}
-          {cliente && <Link className="btn" href={`/portal?c=${cliente.id}`}>Ver como cliente</Link>}
+          {cliente && <Link className="btn" href={`/portal?cliente=${cliente.id}`}>Ver como cliente</Link>}
         </div>
       </div>
       <div className="contenido">
         <div className="form no-print" style={{ marginBottom: 18 }}>
-          <label className="campo">Cliente<select value={clienteId} onChange={(e) => setClienteId(e.target.value)}>{db.clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
-          <label className="campo">Periodo<select value={periodo} onChange={(e) => setPeriodo(e.target.value)}>{PERIODOS.map((p) => <option key={p}>{p}</option>)}</select>
-            {periodo !== 'Últimos 30 días' && <span className="ayuda">En la demo los datos son de 30 días; el periodo se aplicará al conectar el backend.</span>}
-          </label>
-          <label className="campo">Formato<input value={plantilla?.nombre ?? ''} readOnly /><span className="ayuda">Se cambia en la ficha del cliente.</span></label>
+          <label className="campo">Cliente<select value={cliente?.id ?? ''} onChange={(e) => setClienteId(e.target.value)}>{db.clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
+          <label className="campo">Formato<input value={plantilla?.nombre ?? ''} readOnly /><span className="ayuda">Se cambia en la ficha del cliente. El periodo se elige arriba.</span></label>
         </div>
 
         {editando && (
@@ -57,15 +59,17 @@ function Reportes() {
                 <button key={s} className={`chip${on ? ' on' : ''}`} onClick={() => setEditando({ ...editando, secciones: on ? editando.secciones.filter((x) => x !== s) : [...editando.secciones, s] })}>{on ? '✓ ' : ''}{l}</button>
               ); })}
             </div>
+            {err && <p className="small" style={{ color: 'var(--bad)' }}>{err}</p>}
             <div className="acciones" style={{ marginTop: 14 }}>
               <button className="btn" onClick={() => setEditando(null)}>Cancelar</button>
-              <button className="btn btn-p" onClick={() => { guardarPlantilla(editando); setEditando(null); }}>Guardar formato</button>
+              <button className="btn btn-p" onClick={guardar}>Guardar formato</button>
             </div>
           </section>
         )}
 
-        {!cliente ? <div className="card vacio">Da de alta un cliente para ver su reporte.</div> : (
-          <Reporte cliente={cliente} anuncios={anunciosDeCliente(db, cliente.id)} plantilla={plantilla} periodo={periodo} />
+        {!cliente || !plantilla ? <div className="card vacio">Da de alta un cliente para ver su reporte. <Link href="/admin/clientes/editar">Nuevo cliente</Link></div> : (
+          <Reporte cliente={cliente} anuncios={anunciosDeCliente(db, cliente.id)} plantilla={plantilla} periodo={PERIODOS[periodo]}
+            detalles={detalles} agencia={db.config.agencia} actualizado={sync.find((s) => s.periodo === periodo)?.at} />
         )}
       </div>
     </>

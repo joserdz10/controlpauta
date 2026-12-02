@@ -1,7 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import type { Anuncio, Cliente, PlantillaReporte } from '@/lib/tipos';
-import { DETALLES } from '@/lib/mock/datos';
+import type { Anuncio, Cliente, DetalleAnuncio, PlantillaReporte } from '@/lib/tipos';
 import { fint, fmt, fpct, totales } from '@/lib/logica';
 import { Tile } from './ui';
 
@@ -22,7 +21,8 @@ function csv(ads: Anuncio[], m: PlantillaReporte['metricaPrincipal'], nombre: st
   const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = `${nombre}.csv`; el.click(); URL.revokeObjectURL(el.href);
 }
 
-export default function Reporte({ cliente, anuncios, plantilla, periodo }: { cliente: Cliente; anuncios: Anuncio[]; plantilla: PlantillaReporte; periodo: string }) {
+export default function Reporte({ cliente, anuncios, plantilla, periodo, detalles, agencia = 'Pautas', actualizado }: { cliente: Cliente; anuncios: Anuncio[]; plantilla: PlantillaReporte; periodo: string; detalles: Record<string, DetalleAnuncio>; agencia?: string; actualizado?: string | null }) {
+  const DETALLES = detalles;
   const m = plantilla.metricaPrincipal;
   const t = totales(anuncios);
   const principal = anuncios.reduce((s, a) => s + valorPrincipal(a, m), 0);
@@ -39,7 +39,8 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo }: { cli
   const mejor = [...anuncios].filter((a) => valorPrincipal(a, m) > 0 && a.inversion > 200).sort((a, b) => a.inversion / valorPrincipal(a, m) - b.inversion / valorPrincipal(b, m))[0];
 
   // Desglose edad/sexo y video: solo de los anuncios que lo tienen
-  const conDetalle = anuncios.filter((a) => DETALLES[a.id]);
+  const conDetalle = anuncios.filter((a) => DETALLES[a.id]?.desglose?.length);
+  const conVideo = anuncios.filter((a) => (DETALLES[a.id]?.video?.p25 ?? 0) > 0);
   const desg = useMemo(() => {
     const mapa = new Map<string, { h: number; mu: number; gasto: number; res: number }>();
     for (const a of conDetalle) for (const f of DETALLES[a.id].desglose) {
@@ -52,9 +53,8 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo }: { cli
   }, [conDetalle]);
   const maxLado = Math.max(...desg.map((d) => Math.max(d.h, d.mu)), 1);
   const mejorEdad = [...desg].filter((d) => d.res > 0).sort((a, b) => a.gasto / a.res - b.gasto / b.res)[0];
-  const video = conDetalle.reduce((v, a) => { const d = DETALLES[a.id].video; return { p25: v.p25 + d.p25, p50: v.p50 + d.p50, p75: v.p75 + d.p75, p95: v.p95 + d.p95, p100: v.p100 + d.p100, rep: v.rep + d.reproducciones }; }, { p25: 0, p50: 0, p75: 0, p95: 0, p100: 0, rep: 0 });
-  const tiempo = conDetalle.length ? conDetalle.reduce((s, a) => s + DETALLES[a.id].video.tiempoPromedio * DETALLES[a.id].video.reproducciones, 0) / (video.rep || 1) : null;
-  const periodoDesglose = conDetalle.length ? `${DETALLES[conDetalle[0].id].inicio} a ${DETALLES[conDetalle[0].id].fin}` : '';
+  const video = conVideo.reduce((v, a) => { const d = DETALLES[a.id].video; return { p25: v.p25 + d.p25, p50: v.p50 + d.p50, p75: v.p75 + d.p75, p95: v.p95 + d.p95, p100: v.p100 + d.p100, rep: v.rep + d.reproducciones }; }, { p25: 0, p50: 0, p75: 0, p95: 0, p100: 0, rep: 0 });
+  const tiempo = conVideo.length ? conVideo.reduce((s, a) => s + DETALLES[a.id].video.tiempoPromedio * DETALLES[a.id].video.reproducciones, 0) / (video.rep || 1) : null;
 
   return (
     <div style={{ ['--c' as string]: cliente.color }}>
@@ -89,8 +89,8 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo }: { cli
         {ver('edadSexo') && (
           <section className="card">
             <h2>{ETQ_METRICA.resultados} por edad y sexo</h2>
-            {conDetalle.length === 0 ? <p className="muted small">El desglose por edad y sexo se llenará en automático al conectar el backend.</p> : <>
-              <p className="muted small" style={{ marginTop: 0 }}>{conDetalle.length} de {anuncios.length} anuncios · periodo {periodoDesglose}</p>
+            {conDetalle.length === 0 ? <p className="muted small">Sin desglose por edad y sexo en este periodo.</p> : <>
+              <p className="muted small" style={{ marginTop: 0 }}>Resultado de cada anuncio según su objetivo (ThruPlay, lead, conversación o alcance) · {conDetalle.length} de {anuncios.length} anuncios</p>
               <div className="leyenda"><span><i className="dot" style={{ background: cliente.color }} />Hombres</span><span><i className="dot" style={{ background: 'var(--brand)' }} />Mujeres</span></div>
               <div className="piramide">
                 {desg.map((d) => (
@@ -114,7 +114,7 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo }: { cli
         {ver('video') && (
           <section className="card">
             <h2>Retención del video</h2>
-            {conDetalle.length === 0 ? <p className="muted small">Se llenará en automático al conectar el backend.</p> : <>
+            {conVideo.length === 0 ? <p className="muted small">Ningún anuncio de video en este periodo.</p> : <>
               <p className="muted small" style={{ marginTop: 0 }}>De {fint(video.rep)} reproducciones · tiempo promedio {tiempo?.toFixed(1)} s</p>
               <div className="embudo">
                 {([['25%', video.p25], ['50%', video.p50], ['75%', video.p75], ['95%', video.p95], ['100%', video.p100]] as const).map(([l, v]) => (
@@ -132,7 +132,16 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo }: { cli
         {ver('calidad') && (
           <section className="card">
             <h2>Clasificaciones de calidad</h2>
-            <p className="muted small">Calidad, interacción y conversión por anuncio (Meta). Se llenarán al conectar el backend.</p>
+            <p className="muted small" style={{ marginTop: 0 }}>Cómo califica Meta cada anuncio frente a otros que compiten por el mismo público.</p>
+            <div className="tw">
+              <table>
+                <thead><tr><th className="l">Anuncio</th><th className="l">Calidad</th><th className="l">Interacción</th><th className="l">Conversión</th></tr></thead>
+                <tbody>{anuncios.map((a) => (
+                  <tr key={a.id}><td className="nombre">{a.nombre}</td>
+                    {(['calidad', 'interaccion', 'conversion'] as const).map((k) => { const v = a.calidad?.[k] ?? '—'; return <td key={k} className="l"><span className={`tag ${v.startsWith('Superior') ? 'ok' : v.startsWith('Inferior') ? 'bad' : ''}`}>{v}</span></td>; })}
+                  </tr>))}</tbody>
+              </table>
+            </div>
           </section>
         )}
 
@@ -170,7 +179,7 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo }: { cli
           </section>
         )}
       </>}
-      <p className="muted small" style={{ marginTop: 18 }}>Datos de Meta Ads · Generado por {`Pautas`}</p>
+      <p className="muted small" style={{ marginTop: 18 }}>Datos de Meta Ads · {agencia}{actualizado ? ` · actualizado ${new Date(actualizado).toLocaleString('es-MX')}` : ''}</p>
     </div>
   );
 }

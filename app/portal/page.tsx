@@ -1,35 +1,57 @@
 'use client';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useDatos } from '@/lib/store';
-import { anunciosDeCliente } from '@/lib/logica';
 import Reporte from '@/components/Reporte';
+import { PERIODOS } from '@/lib/defaults';
+import type { Anuncio, Cliente, DetalleAnuncio, Periodo, PlantillaReporte } from '@/lib/tipos';
 
-const PERIODOS = ['Últimos 7 días', 'Últimos 14 días', 'Últimos 30 días', 'Mes pasado'];
+interface Respuesta { cliente: Cliente; plantilla: PlantillaReporte; anuncios: Anuncio[]; detalles: Record<string, DetalleAnuncio>; actualizado: string | null; usuario: { nombre: string } }
 
 function Portal() {
   const params = useSearchParams();
-  const { db, listo } = useDatos();
-  const [periodo, setPeriodo] = useState('Últimos 30 días');
-  // DEMO: el cliente viene en la URL. Con backend sale de la sesión y el servidor solo entrega SUS anuncios.
-  const cliente = db.clientes.find((c) => c.id === params.get('c') && c.activo);
-  if (!listo) return <div className="contenido muted">Cargando…</div>;
-  if (!cliente) return <main className="login"><div className="card">Acceso no válido. <Link href="/login">Volver a entrar</Link></div></main>;
-  const plantilla = db.plantillas.find((p) => p.id === cliente.plantillaReporte) ?? db.plantillas[0];
+  const clienteAdmin = params.get('cliente'); // solo lo respeta el servidor si eres admin
+  const [periodo, setPeriodo] = useState<Periodo>('last_30d');
+  const [r, setR] = useState<Respuesta | null>(null);
+  const [error, setError] = useState('');
+  const [cargando, setCargando] = useState(true);
+
+  useEffect(() => {
+    let vivo = true;
+    setCargando(true); setError('');
+    const qs = new URLSearchParams({ periodo, ...(clienteAdmin ? { cliente: clienteAdmin } : {}) });
+    fetch(`/api/portal?${qs}`)
+      .then(async (res) => {
+        if (res.status === 401) { window.location.href = '/login'; return; }
+        const j = await res.json();
+        if (!vivo) return;
+        if (!res.ok) throw new Error(j.error || 'Error');
+        setR(j);
+      })
+      .catch((e) => vivo && setError(e.message || 'No se pudo cargar el reporte'))
+      .finally(() => vivo && setCargando(false));
+    return () => { vivo = false; };
+  }, [periodo, clienteAdmin]);
 
   return (
     <>
-      <header className="barra">
+      <header className="barra no-print">
         <div className="logo" style={{ padding: 0 }}>pautas<span>.</span></div>
         <div className="acciones">
-          <select className="inp" style={{ width: 'auto' }} value={periodo} onChange={(e) => setPeriodo(e.target.value)} aria-label="Periodo">{PERIODOS.map((p) => <option key={p}>{p}</option>)}</select>
-          <Link className="btn" href="/login">Salir</Link>
+          {clienteAdmin && <Link className="btn" href="/admin/reportes">← Volver al panel</Link>}
+          <select className="inp" style={{ width: 'auto' }} value={periodo} onChange={(e) => setPeriodo(e.target.value as Periodo)} aria-label="Periodo">
+            {Object.entries(PERIODOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          {!clienteAdmin && <form action="/api/auth/logout" method="post"><button className="btn">Salir</button></form>}
         </div>
       </header>
-      <div className="demo">Vista de cliente (demo). Este usuario solo ve los anuncios asignados a {cliente.nombre}.</div>
+      {clienteAdmin && <div className="aviso warn no-print">Estás viendo exactamente lo que ve este cliente.</div>}
       <main className="contenido" style={{ margin: '0 auto' }}>
-        <Reporte cliente={cliente} anuncios={anunciosDeCliente(db, cliente.id)} plantilla={plantilla} periodo={periodo} />
+        {error ? <div className="card" style={{ color: 'var(--bad)' }}>{error}</div>
+          : !r ? <div className="muted">Cargando tu reporte…</div>
+          : <div style={{ opacity: cargando ? 0.5 : 1, transition: 'opacity .2s' }}>
+              <Reporte cliente={r.cliente} anuncios={r.anuncios} plantilla={r.plantilla} periodo={PERIODOS[periodo]} detalles={r.detalles} actualizado={r.actualizado} />
+            </div>}
       </main>
     </>
   );

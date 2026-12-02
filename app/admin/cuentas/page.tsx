@@ -9,6 +9,12 @@ function FilaCuenta({ c }: { c: CuentaPublicitaria }) {
   const { db, guardarCuenta } = useDatos();
   const [edit, setEdit] = useState(false);
   const [f, setF] = useState(c);
+  const [err, setErr] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  async function guardar() {
+    setGuardando(true); setErr('');
+    try { await guardarCuenta(f); setEdit(false); } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo guardar'); } finally { setGuardando(false); }
+  }
   const t = totales(db.anuncios.filter((a) => a.cuentaId === c.id));
   const meta = c.origenLimite === 'meta';
 
@@ -24,16 +30,17 @@ function FilaCuenta({ c }: { c: CuentaPublicitaria }) {
         {!edit ? <button className="btn" onClick={() => { setF(c); setEdit(true); }}>Editar</button> : (
           <div className="acciones">
             <button className="btn" onClick={() => setEdit(false)}>Cancelar</button>
-            <button className="btn btn-p" onClick={() => { guardarCuenta(f); setEdit(false); }}>Guardar</button>
+            <button className="btn btn-p" onClick={guardar} disabled={guardando}>{guardando ? 'Guardando…' : 'Guardar'}</button>
           </div>
         )}
       </div>
 
+      {err && <p className="small" style={{ color: 'var(--bad)' }}>{err}</p>}
       {!edit ? (
         <>
           <div className="grid3">
             <div><div className="muted small">Límite diario</div><div style={{ fontSize: 20, fontWeight: 600 }} className="num">{fmt(c.limiteDiario, 0)}</div><div className="small muted">{meta ? 'Leído de Meta' : 'Capturado a mano'}</div></div>
-            <div><div className="muted small">Comprometido al día</div><div style={{ fontSize: 20, fontWeight: 600 }} className="num">{fmt(c.comprometidoDiario, 0)}</div><div className="small muted">Gastado hoy: {fmt(c.gastoHoy, 0)}</div></div>
+            <div><div className="muted small">Comprometido al día</div><div style={{ fontSize: 20, fontWeight: 600 }} className="num">{fmt(c.comprometidoDiario, 0)}</div><div className="small muted">{db.config.metaConectado ? `Leído de Meta · gastado hoy ${fmt(c.gastoHoy, 0)}` : 'Capturado a mano'}</div></div>
             <div><div className="muted small">Libre al día</div><div style={{ fontSize: 20, fontWeight: 600, color: 'var(--ok)' }} className="num">{fmt(espacioLibre(c), 0)}</div><div className="small muted">CPM 30 d: {fmt(t.cpm)}</div></div>
           </div>
           <div style={{ marginTop: 14 }}><Medidor pct={usoPct(c)} /></div>
@@ -52,8 +59,8 @@ function FilaCuenta({ c }: { c: CuentaPublicitaria }) {
             </select>
           </label>
           <label className="campo">Comprometido al día (MXN)
-            <input type="number" min={0} step={100} value={f.comprometidoDiario} onChange={(e) => setF({ ...f, comprometidoDiario: Number(e.target.value) || 0 })} />
-            <span className="ayuda">Con el backend se calcula solo con los presupuestos activos.</span>
+            <input type="number" min={0} step={100} value={f.comprometidoDiario} disabled={db.config.metaConectado} onChange={(e) => setF({ ...f, comprometidoDiario: Number(e.target.value) || 0 })} />
+            <span className="ayuda">{db.config.metaConectado ? 'Se calcula solo con los presupuestos activos en Meta.' : 'Suma de presupuestos diarios activos. Con el token de Meta se calcula solo.'}</span>
           </label>
           <label className="campo">Estado
             <select value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value as CuentaPublicitaria['estado'] })}>
@@ -73,7 +80,7 @@ export default function Cuentas() {
     <>
       <div className="barra"><h1>Cuentas y topes</h1><span className="muted small">El límite diario es lo máximo que la cuenta puede gastar en un día.</span></div>
       <div className="contenido">
-        {db.cuentas.map((c) => <FilaCuenta key={c.id} c={c} />)}
+        {db.cuentas.map((c) => <FilaCuenta key={c.id + c.limiteDiario + c.comprometidoDiario + c.estado} c={c} />)}
       </div>
     </>
   );
