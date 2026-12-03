@@ -84,13 +84,17 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
     const cuentas = new Map<string, { nombre: string; moneda: string }>();
     const paginas = new Set<string>();
 
+    for (const f of ads) {
+      const cid = idCuenta(f.account_id);
+      if (cid) cuentas.set(cid, { nombre: String(f.account_name ?? cid), moneda: String(f.account_currency ?? 'MXN') });
+    }
+
     for (const [id, f] of porId) {
       const story = String(f.effective_object_story_id ?? '');
       const paginaId = story.includes('_') ? story.split('_')[0] : '';
       if (paginaId) paginas.add(paginaId);
       const enlace = /^\d+_\d+$/.test(story) ? `https://www.facebook.com/${story}` : (typeof f.instagram_permalink_url === 'string' && f.instagram_permalink_url.startsWith('https://') ? f.instagram_permalink_url : undefined);
       const cuentaId = idCuenta(f.account_id);
-      cuentas.set(cuentaId, { nombre: String(f.account_name ?? cuentaId), moneda: String(f.account_currency ?? 'MXN') });
       const tr = tipoResultado(f);
       anuncios.push({
         id, nombre: String(f.ad_name ?? ''), campana: String(f.campaign ?? ''), conjunto: String(f.adset_name ?? ''), cuentaId,
@@ -132,7 +136,7 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
         await db.query(`INSERT INTO detalles (periodo, id, datos) SELECT $1, k, v FROM jsonb_each($2::jsonb) AS t(k, v)`, [periodo, JSON.stringify(detalles)]);
       }
       for (const [id, c] of cuentas) {
-        await db.query('INSERT INTO cuentas (id, nombre, moneda) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET nombre = $2, moneda = $3', [id, c.nombre, c.moneda]);
+        await db.query('INSERT INTO cuentas (id, nombre, moneda, windsor_visto) VALUES ($1,$2,$3, now()) ON CONFLICT (id) DO UPDATE SET nombre = $2, moneda = $3, windsor_visto = now()', [id, c.nombre, c.moneda]);
       }
       for (const p of paginas) await db.query('INSERT INTO paginas (id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [p]);
       await db.query(
@@ -154,6 +158,79 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
 }
 
 /* =========================================================================
+ * PRESUPUESTOS DESDE WINDSOR → gasto diario comprometido por cuenta (sin token de Meta).
+ * Cuenta una sola vez cada campaña con presupuesto (CBO) o, si la campaña no tiene,
+ * cada conjunto con presupuesto, siempre que tenga al menos un anuncio activo.
+ * Presupuesto total: se reparte entre los días de inicio a fin (promedio diario).
+ * ========================================================================= */
+
+const CAMPOS_PRESUPUESTO = [
+  'account_id', 'campaign_id', 'adset_id', 'effective_status', 'adset_effective_status', 'campaign_effective_status',
+  'campaign_daily_budget', 'campaign_lifetime_budget', 'adset_daily_budget', 'adset_lifetime_budget',
+  'adset_start_time', 'adset_end_time', 'campaign_start_time', 'campaign_stop_time', 'spend',
+];
+
+/** Windsor entrega estos campos en centavos o en pesos según el campo (ver UNIDADES). */
+export const UNIDADES: Record<string, number> = {
+  campaign_daily_budget: 100, campaign_lifetime_budget: 100, adset_daily_budget: 100, adset_lifetime_budget: 100,
+};
+const pesos = (f: Fila, campo: string) => n(f[campo]) / (UNIDADES[campo] ?? 1);
+
+function fecha(v: unknown): number | null {
+  if (v == null || v === '') return null;
+  const x = typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : /^\d+$/.test(String(v)) ? Number(v) * 1000 : Date.parse(String(v));
+  return Number.isFinite(x) ? x : null;
+}
+function diarioDeTotal(total: number, ini: unknown, fin: unknown): number {
+  const a = fecha(ini), b = fecha(fin);
+  if (!b || b < Date.now()) return 0; // ya terminó o sin fecha de fin
+  const dias = Math.max(1, Math.round((b - (a ?? Date.now())) / 86400000));
+  return total / dias;
+}
+
+export async function sincronizarPresupuestos(): Promise<{ cuentas: number }> {
+  const filas = await windsor(CAMPOS_PRESUPUESTO, 'last_7dT' as Periodo);
+  const activa = (f: Fila) => String(f.effective_status) === 'ACTIVE';
+  const campanas = new Map<string, number>(); // campaign_id → diario
+  const conjuntos = new Map<string, number>(); // adset_id → diario
+  const cuentaDe = new Map<string, string>();
+  const vistas = new Set<string>();
+
+  for (const f of filas) {
+    const cuenta = idCuenta(f.account_id);
+    if (!cuenta) continue;
+    vistas.add(cuenta);
+    if (!activa(f)) continue;
+    const cid = String(f.campaign_id ?? ''), aid = String(f.adset_id ?? '');
+    if (pesos(f, 'campaign_daily_budget') > 0 || pesos(f, 'campaign_lifetime_budget') > 0) {
+      if (cid && !campanas.has(cid)) {
+        campanas.set(cid, pesos(f, 'campaign_daily_budget') || diarioDeTotal(pesos(f, 'campaign_lifetime_budget'), f.campaign_start_time, f.campaign_stop_time));
+        cuentaDe.set(`c:${cid}`, cuenta);
+      }
+    } else if (aid && !conjuntos.has(aid)) {
+      conjuntos.set(aid, pesos(f, 'adset_daily_budget') || diarioDeTotal(pesos(f, 'adset_lifetime_budget'), f.adset_start_time, f.adset_end_time));
+      cuentaDe.set(`a:${aid}`, cuenta);
+    }
+  }
+
+  const porCuenta = new Map<string, number>([...vistas].map((c) => [c, 0]));
+  for (const [id, v] of campanas) { const c = cuentaDe.get(`c:${id}`)!; porCuenta.set(c, (porCuenta.get(c) ?? 0) + v); }
+  for (const [id, v] of conjuntos) { const c = cuentaDe.get(`a:${id}`)!; porCuenta.set(c, (porCuenta.get(c) ?? 0) + v); }
+
+  // Cuentas sin anuncios activos en Windsor: comprometido 0 (si ya se calculaba con Windsor).
+  await q("UPDATE cuentas SET comprometido_diario = 0, actualizado = now() WHERE comprometido_origen = 'windsor' AND NOT (id = ANY($1))", [[...porCuenta.keys()]]);
+  for (const [id, v] of porCuenta) {
+    // Meta, si está conectado y leyó bien la cuenta, manda sobre Windsor.
+    await q(
+      `UPDATE cuentas SET comprometido_diario = $2, comprometido_origen = 'windsor', actualizado = now()
+       WHERE id = $1 AND NOT (comprometido_origen = 'meta' AND COALESCE(meta_ok, false))`,
+      [id, r2(v)],
+    );
+  }
+  return { cuentas: porCuenta.size };
+}
+
+/* =========================================================================
  * META (opcional, con META_ACCESS_TOKEN) → límite diario, comprometido, gasto de hoy,
  * estado de la cuenta y nombres de páginas.
  * ========================================================================= */
@@ -161,7 +238,7 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
 async function graph<T>(ruta: string, params: Record<string, string> = {}): Promise<T> {
   const token = process.env.META_ACCESS_TOKEN!;
   const ver = process.env.META_API_VERSION || 'v25.0';
-  const u = new URL(`https://graph.facebook.com/${ver}/${ruta}`);
+  const u = new URL(`${process.env.META_BASE_URL || 'https://graph.facebook.com'}/${ver}/${ruta}`);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
   const res = await fetch(u, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(30_000) });
   const j = (await res.json()) as T & { error?: { message?: string } };
@@ -187,40 +264,50 @@ const diasRestantes = (fin?: string) => {
 };
 const ESTADO_CUENTA: Record<number, string> = { 1: 'activa', 2: 'deshabilitada', 101: 'deshabilitada' };
 
+/** Lee una cuenta con el token de Meta y guarda el resultado (lo usa la sincronización y el botón "Verificar"). */
+export async function revisarCuentaMeta(id: string): Promise<{ ok: boolean; error?: string; nombre?: string }> {
+  if (!process.env.META_ACCESS_TOKEN) return { ok: false, error: 'META_ACCESS_TOKEN no configurado en Vercel' };
+  const activos = JSON.stringify(['ACTIVE']);
+  try {
+    const info = await graph<{ name?: string; account_status?: number; adtrust_dsl?: number | string; currency?: string }>(`act_${id}`, { fields: 'name,account_status,adtrust_dsl,currency' });
+    type Presu = { id: string; daily_budget?: string; lifetime_budget?: string; budget_remaining?: string; stop_time?: string; end_time?: string; campaign_id?: string };
+    const camps = await todas<Presu>(`act_${id}/campaigns`, { fields: 'daily_budget,lifetime_budget,budget_remaining,stop_time', effective_status: activos });
+    const sets = await todas<Presu>(`act_${id}/adsets`, { fields: 'daily_budget,lifetime_budget,budget_remaining,end_time,campaign_id', effective_status: activos });
+    const conPresupuesto = new Set(camps.filter((x) => n(x.daily_budget) > 0 || n(x.lifetime_budget) > 0).map((x) => x.id));
+    let comprometido = 0;
+    for (const x of camps) {
+      if (n(x.daily_budget) > 0) comprometido += n(x.daily_budget) / 100;
+      else if (n(x.lifetime_budget) > 0) comprometido += n(x.budget_remaining) / 100 / diasRestantes(x.stop_time);
+    }
+    for (const x of sets) {
+      if (x.campaign_id && conPresupuesto.has(x.campaign_id)) continue; // ya contado a nivel campaña (CBO)
+      if (n(x.daily_budget) > 0) comprometido += n(x.daily_budget) / 100;
+      else if (n(x.lifetime_budget) > 0) comprometido += n(x.budget_remaining) / 100 / diasRestantes(x.end_time);
+    }
+    const hoy = await graph<{ data: { spend?: string }[] }>(`act_${id}/insights`, { fields: 'spend', date_preset: 'today' });
+    const dsl = n(info.adtrust_dsl);
+    await q(
+      `UPDATE cuentas SET comprometido_diario = $2, comprometido_origen = 'meta', gasto_hoy = $3,
+         estado = $4, limite_diario = CASE WHEN origen_limite = 'meta' THEN $5 ELSE limite_diario END,
+         moneda = COALESCE($6, moneda), nombre = CASE WHEN nombre LIKE 'Cuenta %' AND $7 <> '' THEN $7 ELSE nombre END,
+         meta_ok = true, meta_error = NULL, meta_revisado = now(), actualizado = now() WHERE id = $1`,
+      [id, r2(comprometido), r2(n(hoy.data?.[0]?.spend)), ESTADO_CUENTA[n(info.account_status)] ?? 'restringida', dsl > 0 ? dsl : null, info.currency ?? null, info.name ?? ''],
+    );
+    return { ok: true, nombre: info.name };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    await q('UPDATE cuentas SET meta_ok = false, meta_error = $2, meta_revisado = now() WHERE id = $1', [id, error.slice(0, 300)]).catch(() => {});
+    return { ok: false, error };
+  }
+}
+
 export async function sincronizarMeta(): Promise<{ cuentas: number; errores: string[] }> {
   if (!process.env.META_ACCESS_TOKEN) return { cuentas: 0, errores: ['META_ACCESS_TOKEN no configurado'] };
-  const cuentas = await q<{ id: string; origen_limite: string }>('SELECT id, origen_limite FROM cuentas');
+  const cuentas = await q<{ id: string; nombre: string }>('SELECT id, nombre FROM cuentas WHERE NOT oculta');
   const errores: string[] = [];
-  const activos = JSON.stringify(['ACTIVE']);
-
   for (const c of cuentas) {
-    try {
-      const info = await graph<{ account_status?: number; adtrust_dsl?: number | string; currency?: string }>(`act_${c.id}`, { fields: 'account_status,adtrust_dsl,currency' });
-      type Presu = { id: string; daily_budget?: string; lifetime_budget?: string; budget_remaining?: string; stop_time?: string; end_time?: string; campaign_id?: string };
-      const camps = await todas<Presu>(`act_${c.id}/campaigns`, { fields: 'daily_budget,lifetime_budget,budget_remaining,stop_time', effective_status: activos });
-      const sets = await todas<Presu>(`act_${c.id}/adsets`, { fields: 'daily_budget,lifetime_budget,budget_remaining,end_time,campaign_id', effective_status: activos });
-      const conPresupuesto = new Set(camps.filter((x) => n(x.daily_budget) > 0 || n(x.lifetime_budget) > 0).map((x) => x.id));
-      let comprometido = 0;
-      for (const x of camps) {
-        if (n(x.daily_budget) > 0) comprometido += n(x.daily_budget) / 100;
-        else if (n(x.lifetime_budget) > 0) comprometido += n(x.budget_remaining) / 100 / diasRestantes(x.stop_time);
-      }
-      for (const x of sets) {
-        if (x.campaign_id && conPresupuesto.has(x.campaign_id)) continue; // ya contado a nivel campaña (CBO)
-        if (n(x.daily_budget) > 0) comprometido += n(x.daily_budget) / 100;
-        else if (n(x.lifetime_budget) > 0) comprometido += n(x.budget_remaining) / 100 / diasRestantes(x.end_time);
-      }
-      const hoy = await graph<{ data: { spend?: string }[] }>(`act_${c.id}/insights`, { fields: 'spend', date_preset: 'today' });
-      const dsl = n(info.adtrust_dsl);
-      await q(
-        `UPDATE cuentas SET comprometido_diario = $2, comprometido_origen = 'meta', gasto_hoy = $3,
-           estado = $4, limite_diario = CASE WHEN origen_limite = 'meta' THEN $5 ELSE limite_diario END,
-           moneda = COALESCE($6, moneda), actualizado = now() WHERE id = $1`,
-        [c.id, r2(comprometido), r2(n(hoy.data?.[0]?.spend)), ESTADO_CUENTA[n(info.account_status)] ?? 'restringida', dsl > 0 ? dsl : null, info.currency ?? null],
-      );
-    } catch (e) {
-      errores.push(`${c.id}: ${e instanceof Error ? e.message : e}`);
-    }
+    const r = await revisarCuentaMeta(c.id);
+    if (!r.ok) errores.push(`${c.nombre} (${c.id}): ${r.error}`);
   }
 
   // Nombres de páginas que aún no tienen nombre

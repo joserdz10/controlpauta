@@ -15,8 +15,10 @@ export async function leerCuentas(): Promise<CuentaPublicitaria[]> {
   return rows.map((r) => ({
     id: String(r.id), nombre: String(r.nombre), moneda: String(r.moneda),
     limiteDiario: num(r.limite_diario), origenLimite: r.origen_limite as CuentaPublicitaria['origenLimite'],
-    comprometidoDiario: Number(r.comprometido_diario) || 0, gastoHoy: Number(r.gasto_hoy) || 0,
+    comprometidoDiario: Number(r.comprometido_diario) || 0, comprometidoOrigen: r.comprometido_origen as CuentaPublicitaria['comprometidoOrigen'], gastoHoy: Number(r.gasto_hoy) || 0,
     estado: r.estado as CuentaPublicitaria['estado'], notas: (r.notas as string) ?? undefined,
+    windsorVisto: r.windsor_visto ? new Date(r.windsor_visto as string).toISOString() : null,
+    metaOk: r.meta_ok == null ? null : Boolean(r.meta_ok), metaError: (r.meta_error as string) ?? null, oculta: Boolean(r.oculta),
   }));
 }
 
@@ -156,7 +158,7 @@ export async function guardarCuenta(c: CuentaPublicitaria) {
   const origen = c.origenLimite === 'meta' && metaConfigurado() ? 'meta' : 'manual';
   await q(
     `UPDATE cuentas SET limite_diario = CASE WHEN $3 = 'meta' THEN limite_diario ELSE $2 END, origen_limite = $3,
-       comprometido_diario = CASE WHEN comprometido_origen = 'meta' THEN comprometido_diario ELSE $4 END,
+       comprometido_diario = CASE WHEN comprometido_origen IN ('meta','windsor') THEN comprometido_diario ELSE $4 END,
        estado = $5, notas = $6, actualizado = now() WHERE id = $1`,
     [c.id, limite, origen, Math.max(Number(c.comprometidoDiario) || 0, 0), c.estado, c.notas ?? ''],
   );
@@ -181,4 +183,28 @@ export async function guardarConfig(c: Partial<Configuracion>) {
 
 export async function guardarPaginas(ps: Pagina[]) {
   for (const p of ps) await q('INSERT INTO paginas (id, nombre) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET nombre = $2', [String(p.id), (p.nombre ?? '').slice(0, 120)]);
+}
+
+/* ---------- Alta de cuentas ---------- */
+
+export function normalizarCuentaId(v: unknown): string | null {
+  const id = String(v ?? '').trim().replace(/^act_/i, '');
+  return /^\d{5,25}$/.test(id) ? id : null;
+}
+
+export async function agregarCuenta(idCrudo: unknown, nombre: unknown): Promise<{ id: string; nueva: boolean }> {
+  const id = normalizarCuentaId(idCrudo);
+  if (!id) throw new ErrorValidacion('El ID de la cuenta debe ser solo números (puedes pegarlo con o sin "act_").');
+  const nom = String(nombre ?? '').trim().slice(0, 120) || `Cuenta ${id}`;
+  const [ya] = await q<{ oculta: boolean }>('SELECT oculta FROM cuentas WHERE id = $1', [id]);
+  if (ya) {
+    await q('UPDATE cuentas SET oculta = false, nombre = CASE WHEN $2 <> \'\' THEN $2 ELSE nombre END WHERE id = $1', [id, String(nombre ?? '').trim().slice(0, 120)]);
+    return { id, nueva: false };
+  }
+  await q('INSERT INTO cuentas (id, nombre) VALUES ($1, $2)', [id, nom]);
+  return { id, nueva: true };
+}
+
+export async function ocultarCuenta(id: string, oculta: boolean) {
+  await q('UPDATE cuentas SET oculta = $2 WHERE id = $1', [id, oculta]);
 }

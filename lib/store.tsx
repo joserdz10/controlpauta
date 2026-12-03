@@ -22,6 +22,8 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 
 interface Acciones {
   db: BaseDatos;
+  /** Cuentas ocultas (no aparecen en el resto de la plataforma). */
+  cuentasOcultas: CuentaPublicitaria[];
   detalles: Record<string, DetalleAnuncio>;
   sync: EstadoSync[];
   usuario: { nombre: string; correo: string } | null;
@@ -36,6 +38,7 @@ interface Acciones {
   asignar: (anuncioIds: string[], clienteId: string | null) => Promise<void>;
   quitarAsignaciones: (anuncioIds: string[]) => Promise<void>;
   guardarCuenta: (c: CuentaPublicitaria) => Promise<void>;
+  accionCuenta: (accion: 'agregar' | 'verificar' | 'ocultar' | 'mostrar', id: string, nombre?: string) => Promise<{ id: string; meta: { ok: boolean; error?: string; nombre?: string } | null }>;
   guardarPlantilla: (p: PlantillaReporte) => Promise<void>;
   guardarConfig: (c: Partial<Configuracion>, paginas?: Pagina[]) => Promise<void>;
   sincronizar: (alAvanzar?: (texto: string) => void) => Promise<string[]>;
@@ -45,6 +48,12 @@ const Ctx = createContext<Acciones | null>(null);
 
 export function ProveedorDatos({ children }: { children: React.ReactNode }) {
   const [db, setDb] = useState<BaseDatos>(VACIA);
+  const [cuentasOcultas, setOcultas] = useState<CuentaPublicitaria[]>([]);
+  /** El servidor manda todas las cuentas; aquí se separan las ocultas para que ninguna pantalla tenga que filtrarlas. */
+  const ponerCuentas = useCallback((todas: CuentaPublicitaria[]) => {
+    setOcultas(todas.filter((c) => c.oculta));
+    setDb((d) => ({ ...d, cuentas: todas.filter((c) => !c.oculta) }));
+  }, []);
   const [detalles, setDetalles] = useState<Record<string, DetalleAnuncio>>({});
   const [sync, setSync] = useState<EstadoSync[]>([]);
   const [usuario, setUsuario] = useState<Acciones['usuario']>(null);
@@ -57,13 +66,13 @@ export function ProveedorDatos({ children }: { children: React.ReactNode }) {
     setCargando(true);
     try {
       const r = await api<{ db: BaseDatos; detalles: Record<string, DetalleAnuncio>; sync: EstadoSync[]; usuario: Acciones['usuario'] }>(`/api/admin/datos?periodo=${p}`);
-      setDb(r.db); setDetalles(r.detalles); setSync(r.sync); setUsuario(r.usuario); setError('');
+      setDb(r.db); ponerCuentas(r.db.cuentas); setDetalles(r.detalles); setSync(r.sync); setUsuario(r.usuario); setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudieron cargar los datos');
     } finally {
       setCargando(false); setListo(true);
     }
-  }, []);
+  }, [ponerCuentas]);
 
   useEffect(() => {
     let p: Periodo = 'last_30d';
@@ -99,8 +108,13 @@ export function ProveedorDatos({ children }: { children: React.ReactNode }) {
   }, []);
   const guardarCuenta = useCallback(async (c: CuentaPublicitaria) => {
     const r = await api<{ cuentas: CuentaPublicitaria[] }>('/api/admin/cuentas', { method: 'PUT', body: JSON.stringify(c) });
-    setDb((d) => ({ ...d, cuentas: r.cuentas }));
-  }, []);
+    ponerCuentas(r.cuentas);
+  }, [ponerCuentas]);
+  const accionCuenta = useCallback(async (accion: 'agregar' | 'verificar' | 'ocultar' | 'mostrar', id: string, nombre?: string) => {
+    const r = await api<{ id: string; meta: { ok: boolean; error?: string; nombre?: string } | null; cuentas: CuentaPublicitaria[] }>('/api/admin/cuentas', { method: 'POST', body: JSON.stringify({ accion, id, nombre }) });
+    ponerCuentas(r.cuentas);
+    return { id: r.id, meta: r.meta };
+  }, [ponerCuentas]);
   const guardarPlantilla = useCallback(async (p: PlantillaReporte) => {
     const r = await api<{ plantillas: PlantillaReporte[] }>('/api/admin/plantillas', { method: 'PUT', body: JSON.stringify(p) });
     setDb((d) => ({ ...d, plantillas: r.plantillas }));
@@ -118,6 +132,9 @@ export function ProveedorDatos({ children }: { children: React.ReactNode }) {
       try { await api('/api/admin/sync', { method: 'POST', body: JSON.stringify({ periodo: p }) }); }
       catch (e) { errores.push(`${nombre}: ${e instanceof Error ? e.message : e}`); }
     }
+    alAvanzar?.('Calculando presupuestos comprometidos…');
+    try { await api('/api/admin/sync', { method: 'POST', body: JSON.stringify({ presupuestos: true }) }); }
+    catch (e) { errores.push(`Presupuestos: ${e instanceof Error ? e.message : e}`); }
     if (db.config.metaConectado) {
       alAvanzar?.('Leyendo topes y presupuestos de Meta…');
       try {
@@ -131,9 +148,9 @@ export function ProveedorDatos({ children }: { children: React.ReactNode }) {
   }, [cargar, periodo, db.config.metaConectado]);
 
   const valor = useMemo(() => ({
-    db, detalles, sync, usuario, periodo, setPeriodo, listo, cargando, error, recargar,
-    guardarCliente, borrarCliente, asignar, quitarAsignaciones, guardarCuenta, guardarPlantilla, guardarConfig, sincronizar,
-  }), [db, detalles, sync, usuario, periodo, setPeriodo, listo, cargando, error, recargar, guardarCliente, borrarCliente, asignar, quitarAsignaciones, guardarCuenta, guardarPlantilla, guardarConfig, sincronizar]);
+    db, cuentasOcultas, detalles, sync, usuario, periodo, setPeriodo, listo, cargando, error, recargar,
+    guardarCliente, borrarCliente, asignar, quitarAsignaciones, guardarCuenta, accionCuenta, guardarPlantilla, guardarConfig, sincronizar,
+  }), [accionCuenta, cuentasOcultas, db, detalles, sync, usuario, periodo, setPeriodo, listo, cargando, error, recargar, guardarCliente, borrarCliente, asignar, quitarAsignaciones, guardarCuenta, guardarPlantilla, guardarConfig, sincronizar]);
 
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>;
 }

@@ -16,10 +16,19 @@ export interface CuentaPublicitaria {
   origenLimite: 'meta' | 'manual';
   /** Presupuesto diario ya comprometido (diarios activos + totales repartidos en los días que faltan). Lo calcula el backend. */
   comprometidoDiario: number;
+  /** De dónde sale lo comprometido: capturado, calculado con Windsor o leído de Meta. */
+  comprometidoOrigen?: 'manual' | 'windsor' | 'meta';
   /** Gasto de hoy (lo llena el backend). */
   gastoHoy: number;
   estado: 'activa' | 'restringida' | 'deshabilitada';
   notas?: string;
+  /** Última vez que Windsor trajo anuncios de esta cuenta (null = nunca). */
+  windsorVisto?: string | null;
+  /** Resultado de la última lectura con el token de Meta (null = no revisada). */
+  metaOk?: boolean | null;
+  metaError?: string | null;
+  /** Oculta en la plataforma (no se borra su historial). */
+  oculta?: boolean;
 }
 
 export type TipoRegla = 'prefijo' | 'contiene' | 'pagina' | 'campana';

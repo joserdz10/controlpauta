@@ -50,6 +50,11 @@ export async function POST(req: Request) {
     return res;
   } catch (e) {
     console.error(e);
-    return NextResponse.json({ error: 'No se pudo conectar con la base de datos. Revisa la configuración en Vercel.' }, { status: 500 });
+    const m = e instanceof Error ? e.message : '';
+    const error = m.includes('AUTH_SECRET') ? 'Falta AUTH_SECRET en Vercel o mide menos de 32 caracteres.'
+      : m.includes('DATABASE_URL') ? 'Falta conectar la base de datos (Neon) al proyecto en Vercel.'
+      : /ECONN|ENOTFOUND|timeout|password authentication|SSL/i.test(m) ? 'No se pudo conectar con la base de datos. Revisa Neon en Vercel.'
+      : 'Error del servidor al iniciar sesión. Revisa Vercel → Logs.';
+    return NextResponse.json({ error }, { status: 500 });
   }
 }
