@@ -102,6 +102,39 @@ export interface FilaDesglose {
   resultados: number;
   impresiones: number;
   alcance: number;
+  frecuencia?: number;
+  espectadores?: number;
+  tiempoPromedio?: number;
+  p25?: number;
+  p50?: number;
+  p75?: number;
+  p95?: number;
+  p100?: number;
+  thruplays?: number;
+  reproducciones?: number;
+}
+
+/** Datos del anuncio que pide el formato de Ads Manager (columnas fijas del reporte). */
+export interface FichaAnuncio {
+  campanaId: string;
+  conjuntoId: string;
+  conjunto: string;
+  paginaId: string;
+  objetivoCodigo: string;
+  estadoEntrega: string;
+  entregaCampana: string;
+  atribucion: string;
+  presupuestoCampana: number | null;
+  tipoPresupuestoCampana: string;
+  presupuestoConjunto: string;
+  tipoPresupuestoConjunto: string;
+  tipoCompra: string;
+  calidad: string;
+  interaccion: string;
+  conversion: string;
+  cuentaNombre: string;
+  cuentaId: string;
+  moneda: string;
 }
 
 export interface VideoRetencion {
@@ -123,6 +156,7 @@ export interface DetalleAnuncio {
   presupuesto: number;
   video: VideoRetencion;
   desglose: FilaDesglose[];
+  ficha?: FichaAnuncio;
 }
 
 /** Asignación fija de un anuncio a un cliente (manda sobre las reglas y sobrevive a cambios de nombre). */

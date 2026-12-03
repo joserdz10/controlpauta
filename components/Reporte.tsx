@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import type { Anuncio, Cliente, DetalleAnuncio, PlantillaReporte } from '@/lib/tipos';
 import { fint, fmt, fpct, totales } from '@/lib/logica';
 import { Tile } from './ui';
+import { descargarCSV, tablaAdsManager } from '@/lib/formatoAdsManager';
 
 const EDADES = ['18-24', '25-34', '35-44', '45-54', '55-64', '65+'];
 const ETQ_METRICA: Record<PlantillaReporte['metricaPrincipal'], string> = {
@@ -64,7 +65,8 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo, detalle
       </div>
 
       <div className="acciones no-print" style={{ marginBottom: 16 }}>
-        <button className="btn" onClick={() => csv(ordenados, m, `reporte-${cliente.nombre}`)} disabled={!anuncios.length}>Descargar Excel (CSV)</button>
+        <button className="btn btn-p" onClick={() => descargarCSV(tablaAdsManager(ordenados, DETALLES), `${cliente.nombre} - ${periodo}`)} disabled={!conDetalle.length} title="Mismas 47 columnas que el export de Ads Manager">Descargar formato Ads Manager (CSV)</button>
+        <button className="btn" onClick={() => csv(ordenados, m, `resumen-${cliente.nombre}`)} disabled={!anuncios.length}>Resumen por anuncio (CSV)</button>
         <button className="btn" onClick={() => window.print()}>Descargar PDF</button>
       </div>
 
@@ -178,8 +180,37 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo, detalle
             </div>
           </section>
         )}
+        {ver('edadSexo') && conDetalle.length > 0 && <TablaCompleta anuncios={ordenados} detalles={DETALLES} />}
       </>}
       <p className="muted small" style={{ marginTop: 18 }}>Datos de Meta Ads · {agencia}{actualizado ? ` · actualizado ${new Date(actualizado).toLocaleString('es-MX')}` : ''}</p>
     </div>
+  );
+}
+
+function TablaCompleta({ anuncios, detalles }: { anuncios: Anuncio[]; detalles: Record<string, DetalleAnuncio> }) {
+  const [abierta, setAbierta] = useState(false);
+  const tabla = useMemo(() => (abierta ? tablaAdsManager(anuncios, detalles) : null), [abierta, anuncios, detalles]);
+  const fmtCelda = (v: string | number | null) => (v == null || v === '' ? '' : typeof v === 'number' ? (Number.isInteger(v) ? fint(v) : v.toLocaleString('es-MX', { maximumFractionDigits: 4 })) : v);
+  return (
+    <section className="card">
+      <div className="card-h">
+        <div><h2>Detalle completo (formato Ads Manager)</h2><p className="muted small" style={{ margin: 0 }}>Las mismas 47 columnas del export de Ads Manager: una fila por anuncio, edad y sexo.</p></div>
+        <button className="btn no-print" onClick={() => setAbierta(!abierta)}>{abierta ? 'Ocultar tabla' : 'Ver tabla completa'}</button>
+      </div>
+      {tabla && (
+        <div className="tw" style={{ maxHeight: 560, overflow: 'auto' }}>
+          <table>
+            <thead><tr>{tabla[0].map((h, i) => <th key={i} className="l">{h}</th>)}</tr></thead>
+            <tbody>
+              {tabla.slice(1).map((fila, i) => (
+                <tr key={i} style={i === 0 ? { fontWeight: 600, background: 'var(--panel-2)' } : undefined}>
+                  {fila.map((v, j) => <td key={j} className={typeof v === 'number' ? '' : 'l'}>{fmtCelda(v)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }

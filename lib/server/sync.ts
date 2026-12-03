@@ -16,11 +16,65 @@ const CAMPOS_ANUNCIO = [
   'video_play_actions_video_view', 'video_p25_watched_actions_video_view', 'video_p50_watched_actions_video_view',
   'video_p75_watched_actions_video_view', 'video_p95_watched_actions_video_view', 'video_p100_watched_actions_video_view',
   'video_avg_time_watched_actions_video_view',
+  'adset_id', 'campaign_effective_status', 'campaign_daily_budget', 'campaign_lifetime_budget', 'adset_daily_budget', 'adset_lifetime_budget',
+  'buying_type', 'ad_preview_shareable_link', 'adset_end_time', 'campaign_stop_time',
 ];
 const CAMPOS_DESGLOSE = [
-  'account_id', 'ad_id', 'age', 'gender', 'spend', 'impressions', 'reach', 'clicks',
+  'account_id', 'ad_id', 'age', 'gender', 'spend', 'impressions', 'reach', 'frequency', 'clicks',
   'video_thruplay_watched_actions_video_view', 'actions_lead', 'actions_onsite_conversion_messaging_conversation_started_7d',
+  'video_avg_time_watched_actions_video_view', 'video_play_actions_video_view',
+  'video_p25_watched_actions_video_view', 'video_p50_watched_actions_video_view', 'video_p75_watched_actions_video_view',
+  'video_p95_watched_actions_video_view', 'video_p100_watched_actions_video_view',
 ];
+
+/**
+ * Unidades verificadas con datos reales de Windsor:
+ * presupuestos de conjunto y diario de campaña en centavos; presupuesto total de campaña en pesos.
+ */
+const UNIDAD: Record<string, number> = { campaign_daily_budget: 100, campaign_lifetime_budget: 1, adset_daily_budget: 100, adset_lifetime_budget: 100 };
+const presu = (f: Fila, campo: string) => n(f[campo]) / (UNIDAD[campo] ?? 1);
+
+/** Fechas del periodo (hora de CDMX), para las columnas "Inicio/Fin del informe". */
+export function fechasPeriodo(p: Periodo, hoy = new Date(Date.now() - 6 * 3600000)): { inicio: string; fin: string } {
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const menos = (d: number) => new Date(hoy.getTime() - d * 86400000);
+  if (p === 'this_monthT') return { inicio: `${iso(hoy).slice(0, 8)}01`, fin: iso(hoy) };
+  const dias = Number(p.match(/\d+/)?.[0] ?? 30);
+  return { inicio: iso(menos(dias)), fin: iso(menos(1)) };
+}
+function venceYa(v: unknown): boolean {
+  const t = v == null || v === '' ? NaN : Date.parse(String(v));
+  return Number.isFinite(t) && t < Date.now();
+}
+function entrega(status: unknown, fin: unknown): string {
+  const s = String(status ?? '').toUpperCase();
+  if (s === 'ACTIVE') return venceYa(fin) ? 'recently_completed' : 'active';
+  if (s.includes('PAUSED')) return 'inactive';
+  if (s === 'DISAPPROVED') return 'rejected';
+  if (s === 'ARCHIVED' || s === 'DELETED') return 'archived';
+  return s.toLowerCase() || '—';
+}
+function ficha(f: Fila, paginaId: string): import('../tipos').FichaAnuncio {
+  const cDia = presu(f, 'campaign_daily_budget'), cTot = presu(f, 'campaign_lifetime_budget');
+  const aDia = presu(f, 'adset_daily_budget'), aTot = presu(f, 'adset_lifetime_budget');
+  const cbo = cDia > 0 || cTot > 0;
+  const finCampana = f.campaign_stop_time;
+  const estadoAd = entrega(f.effective_status, f.adset_end_time ?? finCampana);
+  return {
+    campanaId: String(f.campaign_id ?? ''), conjuntoId: String(f.adset_id ?? ''), conjunto: String(f.adset_name ?? ''),
+    paginaId, objetivoCodigo: String(f.objective ?? ''),
+    estadoEntrega: estadoAd === 'recently_completed' ? 'not_delivering' : estadoAd,
+    entregaCampana: entrega(f.campaign_effective_status ?? f.effective_status, finCampana),
+    atribucion: '7 días tras clic o 1 día tras visualización',
+    presupuestoCampana: cbo ? r2(cDia || cTot) : null,
+    tipoPresupuestoCampana: cbo ? (cDia > 0 ? 'Diario' : 'Total') : 'Con el presupuesto del conjunto de anuncios',
+    presupuestoConjunto: cbo ? 'Con el presupuesto de la campaña' : String(r2(aDia || aTot) || ''),
+    tipoPresupuestoConjunto: cbo ? (cDia > 0 ? 'Diario' : 'Total') : aDia > 0 ? 'Diario' : aTot > 0 ? 'Total' : '',
+    tipoCompra: String(f.buying_type ?? 'AUCTION'),
+    calidad: String(f.quality_ranking ?? ''), interaccion: String(f.engagement_rate_ranking ?? ''), conversion: String(f.conversion_rate_ranking ?? ''),
+    cuentaNombre: String(f.account_name ?? ''), cuentaId: idCuenta(f.account_id), moneda: String(f.account_currency ?? 'MXN'),
+  };
+}
 
 type Fila = Record<string, unknown>;
 const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
@@ -44,6 +98,9 @@ async function windsor(campos: string[], periodo: Periodo): Promise<Fila[]> {
   return Array.isArray(o?.data) ? (o.data as Fila[]) : [];
 }
 
+const SUMABLES = new Set(['spend', 'impressions', 'reach', 'clicks', 'actions_video_view', 'video_thruplay_watched_actions_video_view', 'actions_post_engagement',
+  'actions_lead', 'actions_onsite_conversion_messaging_conversation_started_7d', 'actions_click_to_call_native_call_placed', 'video_play_actions_video_view',
+  'video_p25_watched_actions_video_view', 'video_p50_watched_actions_video_view', 'video_p75_watched_actions_video_view', 'video_p95_watched_actions_video_view', 'video_p100_watched_actions_video_view']);
 const ESTADO: Record<string, Anuncio['estado']> = { ACTIVE: 'activo', PAUSED: 'pausado', CAMPAIGN_PAUSED: 'pausado', ADSET_PAUSED: 'pausado' };
 const OBJETIVO: Record<string, string> = {
   OUTCOME_ENGAGEMENT: 'Interacción', OUTCOME_AWARENESS: 'Reconocimiento', OUTCOME_TRAFFIC: 'Tráfico',
@@ -76,10 +133,11 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
       const id = String(f.ad_id);
       const prev = porId.get(id);
       if (!prev) porId.set(id, { ...f });
-      else for (const k of Object.keys(f)) if (typeof f[k] === 'number' && !['frequency', 'video_avg_time_watched_actions_video_view'].includes(k)) prev[k] = n(prev[k]) + n(f[k]);
+      else for (const k of Object.keys(f)) if (typeof f[k] === 'number' && SUMABLES.has(k)) prev[k] = n(prev[k]) + n(f[k]);
     }
 
     const anuncios: Anuncio[] = [];
+    const rango = fechasPeriodo(periodo);
     const detalles: Record<string, DetalleAnuncio> = {};
     const cuentas = new Map<string, { nombre: string; moneda: string }>();
     const paginas = new Set<string>();
@@ -107,8 +165,11 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
         leads: n(f.actions_lead), mensajes: n(f.actions_onsite_conversion_messaging_conversation_started_7d), llamadas: n(f.actions_click_to_call_native_call_placed),
         calidad: { calidad: RANK[String(f.quality_ranking)] ?? '—', interaccion: RANK[String(f.engagement_rate_ranking)] ?? '—', conversion: RANK[String(f.conversion_rate_ranking)] ?? '—' },
       });
+      const fi = ficha(f, paginaId);
+      const preview = typeof f.ad_preview_shareable_link === 'string' && f.ad_preview_shareable_link.startsWith('https://') ? f.ad_preview_shareable_link : '';
       detalles[id] = {
-        pagina: paginaId, enlace: enlace ?? '', tipoResultado: tr.tipo, inicio: '', fin: '', presupuesto: 0,
+        pagina: paginaId, enlace: enlace ?? preview, tipoResultado: tr.tipo,
+        inicio: rango.inicio, fin: rango.fin, presupuesto: fi.presupuestoCampana ?? 0, ficha: fi,
         video: {
           p25: n(f.video_p25_watched_actions_video_view), p50: n(f.video_p50_watched_actions_video_view), p75: n(f.video_p75_watched_actions_video_view),
           p95: n(f.video_p95_watched_actions_video_view), p100: n(f.video_p100_watched_actions_video_view),
@@ -121,11 +182,17 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
     for (const d of desg) {
       const id = String(d.ad_id ?? '');
       const det = detalles[id];
-      const edad = String(d.age ?? '');
-      if (!det || !EDADES.has(edad)) continue;
+      const edad = String(d.age ?? '') || 'Unknown';
+      if (!det) continue;
       const a = porId.get(id)!;
       const campo = tipoResultado(a).campo;
-      det.desglose.push({ edad, sexo: SEXO[String(d.gender)] ?? 'Sin dato', gasto: r2(n(d.spend)), resultados: n(d[campo]), impresiones: n(d.impressions), alcance: n(d.reach) });
+      det.desglose.push({
+        edad: EDADES.has(edad) ? edad : 'Unknown', sexo: SEXO[String(d.gender)] ?? 'Sin dato', gasto: r2(n(d.spend)), resultados: n(d[campo]),
+        impresiones: n(d.impressions), alcance: n(d.reach), frecuencia: n(d.frequency),
+        tiempoPromedio: n(d.video_avg_time_watched_actions_video_view), thruplays: n(d.video_thruplay_watched_actions_video_view),
+        reproducciones: n(d.video_play_actions_video_view), p25: n(d.video_p25_watched_actions_video_view), p50: n(d.video_p50_watched_actions_video_view),
+        p75: n(d.video_p75_watched_actions_video_view), p95: n(d.video_p95_watched_actions_video_view), p100: n(d.video_p100_watched_actions_video_view),
+      });
     }
 
     await tx(async (db) => {
@@ -170,11 +237,7 @@ const CAMPOS_PRESUPUESTO = [
   'adset_start_time', 'adset_end_time', 'campaign_start_time', 'campaign_stop_time', 'spend',
 ];
 
-/** Windsor entrega estos campos en centavos o en pesos según el campo (ver UNIDADES). */
-export const UNIDADES: Record<string, number> = {
-  campaign_daily_budget: 100, campaign_lifetime_budget: 100, adset_daily_budget: 100, adset_lifetime_budget: 100,
-};
-const pesos = (f: Fila, campo: string) => n(f[campo]) / (UNIDADES[campo] ?? 1);
+const pesos = presu;
 
 function fecha(v: unknown): number | null {
   if (v == null || v === '') return null;
