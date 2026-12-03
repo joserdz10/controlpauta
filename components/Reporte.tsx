@@ -159,7 +159,7 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo, detalle
             </div>
             <div className="tw">
               <table>
-                <thead><tr><th className="l">Anuncio</th><th className="l">Página</th><th>Inversión</th><th>{ETQ_METRICA[m]}</th><th>Costo c/u</th><th>Impresiones</th><th>Alcance</th><th>Frecuencia</th><th>CPM</th>{ver('enlaces') && <th className="l">Ver</th>}</tr></thead>
+                <thead><tr><th className="l">Anuncio</th><th className="l">Página</th><th>Inversión</th><th>{ETQ_METRICA[m]}</th><th>Costo c/u</th><th>Impresiones</th><th>Alcance</th><th>Frecuencia</th><th>CPM</th>{ver('enlaces') && <th className="l">Publicación</th>}</tr></thead>
                 <tbody>
                   {ordenados.map((a) => { const r = valorPrincipal(a, m); return (
                     <tr key={a.id}>
@@ -172,7 +172,7 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo, detalle
                       <td>{fint(a.alcance)}</td>
                       <td>{a.frecuencia.toFixed(2)}</td>
                       <td>{fmt(a.impresiones ? (a.inversion / a.impresiones) * 1000 : null)}</td>
-                      {ver('enlaces') && <td className="l">{a.enlace && /^https:\/\//.test(a.enlace) ? <a href={a.enlace} target="_blank" rel="noopener noreferrer">Abrir</a> : <span className="muted">—</span>}</td>}
+                      {ver('enlaces') && <td className="l"><Enlaces a={a} /></td>}
                     </tr>
                   ); })}
                 </tbody>
@@ -212,5 +212,18 @@ function TablaCompleta({ anuncios, detalles }: { anuncios: Anuncio[]; detalles: 
         </div>
       )}
     </section>
+  );
+}
+
+const seguro = (u?: string) => (u && /^https:\/\//.test(u) ? u : undefined);
+function Enlaces({ a }: { a: Anuncio }) {
+  const ig = seguro(a.enlaceInstagram);
+  const fb = seguro(a.enlaceFacebook) ?? (!ig ? seguro(a.enlace) : undefined);
+  if (!ig && !fb) return <span className="muted">—</span>;
+  return (
+    <span style={{ display: 'inline-flex', gap: 8 }}>
+      {ig && <a href={ig} target="_blank" rel="noopener noreferrer">Instagram</a>}
+      {fb && <a href={fb} target="_blank" rel="noopener noreferrer">Facebook</a>}
+    </span>
   );
 }

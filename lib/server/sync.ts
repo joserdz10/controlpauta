@@ -151,14 +151,17 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
       const story = String(f.effective_object_story_id ?? '');
       const paginaId = story.includes('_') ? story.split('_')[0] : '';
       if (paginaId) paginas.add(paginaId);
-      const enlace = /^\d+_\d+$/.test(story) ? `https://www.facebook.com/${story}` : (typeof f.instagram_permalink_url === 'string' && f.instagram_permalink_url.startsWith('https://') ? f.instagram_permalink_url : undefined);
+      const enlaceFacebook = /^\d+_\d+$/.test(story) ? `https://www.facebook.com/${story}` : undefined;
+      const enlaceInstagram = typeof f.instagram_permalink_url === 'string' && f.instagram_permalink_url.startsWith('https://') ? f.instagram_permalink_url : undefined;
+      // Si el anuncio usa una publicación de Instagram, ese es el enlace principal.
+      const enlace = enlaceInstagram ?? enlaceFacebook;
       const cuentaId = idCuenta(f.account_id);
       const tr = tipoResultado(f);
       anuncios.push({
         id, nombre: String(f.ad_name ?? ''), campana: String(f.campaign ?? ''), conjunto: String(f.adset_name ?? ''), cuentaId,
         pagina: paginaId || '—', paginaId: paginaId || undefined,
         objetivo: OBJETIVO[String(f.objective)] ?? String(f.objective ?? ''),
-        estado: ESTADO[String(f.effective_status)] ?? 'terminado', enlace,
+        estado: ESTADO[String(f.effective_status)] ?? 'terminado', enlace, enlaceFacebook, enlaceInstagram,
         inversion: r2(n(f.spend)), impresiones: n(f.impressions), alcance: n(f.reach), frecuencia: r2(n(f.frequency)), clics: n(f.clicks),
         resultados: n(f[tr.campo]), tipoResultado: tr.tipo,
         reproducciones3s: n(f.actions_video_view), thruplays: n(f.video_thruplay_watched_actions_video_view), interacciones: n(f.actions_post_engagement),

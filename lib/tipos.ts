@@ -77,7 +77,9 @@ export interface Anuncio {
   paginaId?: string;
   objetivo: string;
   estado: 'activo' | 'pausado' | 'terminado';
-  enlace?: string;
+  enlace?: string; // el principal: Instagram si el anuncio usa una publicación de Instagram, si no Facebook
+  enlaceFacebook?: string;
+  enlaceInstagram?: string;
   inversion: number;
   impresiones: number;
   alcance: number;
