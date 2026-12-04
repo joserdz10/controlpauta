@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useDatos } from '@/lib/store';
 import type { Pagina } from '@/lib/tipos';
+import Equipo from '@/components/Equipo';
 
 export default function Configuracion() {
   const { db, listo, guardarConfig } = useDatos();
@@ -24,6 +25,8 @@ export default function Configuracion() {
         <div className="acciones">{estado && <span className="small muted">{estado}</span>}<button className="btn btn-p" onClick={guardar}>Guardar</button></div>
       </div>
       <div className="contenido">
+        <Equipo />
+
         <section className="card">
           <h2>Agencia</h2>
           <div className="form" style={{ marginTop: 12 }}>

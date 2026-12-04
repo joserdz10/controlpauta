@@ -236,3 +236,38 @@ export async function guardarMonitoreo(m: Monitoreo) {
 export async function borrarMonitoreo(id: string) {
   await q('DELETE FROM monitoreos WHERE id = $1', [id]);
 }
+
+/* ---------- Equipo (administradores) ---------- */
+
+export interface Admin { id: string; nombre: string; correo: string; activo: boolean; ultimoAcceso: string | null; contrasena?: string }
+
+export async function leerAdmins(): Promise<Admin[]> {
+  const rows = await q<{ id: string; nombre: string; correo: string; activo: boolean; ultimo_acceso: Date | null }>("SELECT id, nombre, correo, activo, ultimo_acceso FROM usuarios WHERE rol = 'admin' ORDER BY creado");
+  return rows.map((r) => ({ id: r.id, nombre: r.nombre, correo: r.correo, activo: r.activo, ultimoAcceso: r.ultimo_acceso ? new Date(r.ultimo_acceso).toISOString() : null }));
+}
+
+export async function guardarAdmin(a: Admin, yo: string) {
+  if (!ID_OK.test(a.id)) throw new ErrorValidacion('ID inválido.');
+  const correo = (a.correo ?? '').trim().toLowerCase();
+  if (!CORREO_OK.test(correo)) throw new ErrorValidacion('Correo inválido.');
+  if (a.contrasena && a.contrasena.length < 8) throw new ErrorValidacion('La contraseña debe tener al menos 8 caracteres.');
+  if (a.id === yo && !a.activo) throw new ErrorValidacion('No puedes desactivarte a ti mismo.');
+  const [otro] = await q<{ id: string }>('SELECT id FROM usuarios WHERE correo = $1 AND id <> $2', [correo, a.id]);
+  if (otro) throw new ErrorValidacion(`El correo ${correo} ya lo usa otro usuario.`);
+  const [existe] = await q<{ rol: string }>('SELECT rol FROM usuarios WHERE id = $1', [a.id]);
+  if (existe && existe.rol !== 'admin') throw new ErrorValidacion('Usuario inválido.');
+  const hash = a.contrasena ? await bcrypt.hash(a.contrasena, 10) : null;
+  if (!existe) {
+    if (!hash) throw new ErrorValidacion('Ponle contraseña al nuevo administrador.');
+    await q("INSERT INTO usuarios (id, rol, nombre, correo, hash, activo) VALUES ($1, 'admin', $2, $3, $4, $5)", [a.id, (a.nombre ?? '').slice(0, 80), correo, hash, a.activo !== false]);
+  } else {
+    await q('UPDATE usuarios SET nombre = $2, correo = $3, activo = $4, hash = COALESCE($5, hash) WHERE id = $1', [a.id, (a.nombre ?? '').slice(0, 80), correo, a.activo !== false, hash]);
+  }
+}
+
+export async function borrarAdmin(id: string, yo: string) {
+  if (id === yo) throw new ErrorValidacion('No puedes borrarte a ti mismo.');
+  const [{ n }] = await q<{ n: string }>("SELECT count(*) AS n FROM usuarios WHERE rol = 'admin' AND activo AND id <> $1", [id]);
+  if (Number(n) < 1) throw new ErrorValidacion('Debe quedar al menos un administrador activo.');
+  await q("DELETE FROM usuarios WHERE id = $1 AND rol = 'admin'", [id]);
+}
