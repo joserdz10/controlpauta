@@ -34,3 +34,12 @@ export const CUENTAS_INICIALES: Pick<CuentaPublicitaria, 'id' | 'nombre'>[] = [
   { id: '826043057927171', nombre: 'N70 Tamaulipas 2 Vieja (Regi)' },
   { id: '374398389855548', nombre: 'PAUTAS25' },
 ];
+
+/** Fechas del periodo (hora de CDMX), para las columnas "Inicio/Fin del informe". */
+export function fechasPeriodo(p: Periodo, hoy = new Date(Date.now() - 6 * 3600000)): { inicio: string; fin: string } {
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const menos = (d: number) => new Date(hoy.getTime() - d * 86400000);
+  if (p === 'this_monthT') return { inicio: `${iso(hoy).slice(0, 8)}01`, fin: iso(hoy) };
+  const dias = Number(p.match(/\d+/)?.[0] ?? 30);
+  return { inicio: iso(menos(dias)), fin: iso(menos(1)) };
+}

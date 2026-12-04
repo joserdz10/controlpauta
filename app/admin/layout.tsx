@@ -15,6 +15,7 @@ const NAV = [
   { href: '/admin/anuncios', label: 'Anuncios', badge: true },
   { href: '/admin/cuentas', label: 'Cuentas y topes' },
   { grupo: 'Análisis' },
+  { href: '/admin/monitoreo', label: 'Monitoreo' },
   { href: '/admin/planificador', label: '¿Dónde lo pauto?' },
   { href: '/admin/reportes', label: 'Reportes' },
   { grupo: 'Sistema' },

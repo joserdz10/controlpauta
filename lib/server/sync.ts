@@ -1,6 +1,7 @@
 import 'server-only';
 import { q, tx } from './db';
 import type { Anuncio, DetalleAnuncio, FilaDesglose, Periodo } from '../tipos';
+import { fechasPeriodo } from '../defaults';
 
 /* =========================================================================
  * WINDSOR → anuncios y desglose por edad/sexo, guardados por periodo.
@@ -18,7 +19,41 @@ const CAMPOS_ANUNCIO = [
   'video_avg_time_watched_actions_video_view',
   'adset_id', 'campaign_effective_status', 'campaign_daily_budget', 'campaign_lifetime_budget', 'adset_daily_budget', 'adset_lifetime_budget',
   'buying_type', 'ad_preview_shareable_link', 'adset_end_time', 'campaign_stop_time',
+  'object_type', 'adset_targeting', 'adset_billing_event', 'adset_bid_strategy', 'adset_start_time',
 ];
+const METRICAS_RESULTADO = ['video_thruplay_watched_actions_video_view', 'actions_lead', 'actions_onsite_conversion_messaging_conversation_started_7d'];
+const CAMPOS_REGION = ['ad_id', 'region', 'spend', 'impressions', 'reach', ...METRICAS_RESULTADO];
+const CAMPOS_UBICACION = ['ad_id', 'publisher_platform', 'platform_position', 'spend', 'impressions', 'reach', ...METRICAS_RESULTADO];
+
+const POSICION: Record<string, string> = {
+  feed: 'Feed', instagram_reels: 'Reels', facebook_reels: 'Reels', instagram_stories: 'Historias', facebook_stories: 'Historias',
+  instagram_explore: 'Explorar', instagram_explore_grid_home: 'Explorar', instream_video: 'Video in-stream', marketplace: 'Marketplace',
+  search: 'Búsqueda', facebook_reels_overlay: 'Anuncios en reels', instagram_profile_feed: 'Perfil', profile_feed: 'Perfil',
+  an_classic: 'Audience Network', rewarded_video: 'Video con recompensa', right_hand_column: 'Columna derecha', video_feeds: 'Feeds de video',
+};
+const PLATAFORMA: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram', audience_network: 'Audience Network', messenger: 'Messenger', threads: 'Threads' };
+
+/** Resume la segmentación del conjunto (JSON de Meta) en algo legible. */
+function resumirSegmentacion(crudo: unknown): import('../tipos').Segmentacion | null {
+  if (typeof crudo !== 'string' || !crudo.trim().startsWith('{')) return null;
+  try {
+    const t = JSON.parse(crudo) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const nombres = (xs: unknown) => (Array.isArray(xs) ? xs.map((x) => (typeof x === 'string' ? x : x?.name)).filter(Boolean) as string[] : []);
+    const geo = t.geo_locations ?? {};
+    const lugares = [...nombres(geo.countries?.map((c: string) => ({ name: c === 'MX' ? 'México' : c }))), ...nombres(geo.regions), ...nombres(geo.cities), ...nombres(geo.zips), ...nombres(geo.custom_locations?.map((c: any) => ({ name: c.name ?? `${c.radius ?? ''} km alrededor de un punto` })))]; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const intereses: string[] = [];
+    for (const f of [t, ...(Array.isArray(t.flexible_spec) ? t.flexible_spec : [])]) for (const k of ['interests', 'behaviors', 'work_positions', 'life_events', 'family_statuses', 'education_majors']) intereses.push(...nombres(f?.[k]));
+    const g = Array.isArray(t.genders) ? t.genders : [];
+    return {
+      edadMin: t.age_min ?? null, edadMax: t.age_max ?? null,
+      generos: g.length === 1 ? (g[0] === 1 ? 'Hombres' : 'Mujeres') : 'Todos',
+      lugares, audiencias: nombres(t.custom_audiences), excluidas: nombres(t.excluded_custom_audiences), intereses: Array.from(new Set(intereses)),
+      plataformas: (t.publisher_platforms ?? []).map((x: string) => PLATAFORMA[x] ?? x),
+      posiciones: [...(t.facebook_positions ?? []), ...(t.instagram_positions ?? [])].map((x: string) => x),
+      advantage: t.targeting_automation?.advantage_audience == null ? null : t.targeting_automation.advantage_audience === 1,
+    };
+  } catch { return null; }
+}
 const CAMPOS_DESGLOSE = [
   'account_id', 'ad_id', 'age', 'gender', 'spend', 'impressions', 'reach', 'frequency', 'clicks',
   'video_thruplay_watched_actions_video_view', 'actions_lead', 'actions_onsite_conversion_messaging_conversation_started_7d',
@@ -34,14 +69,6 @@ const CAMPOS_DESGLOSE = [
 const UNIDAD: Record<string, number> = { campaign_daily_budget: 100, campaign_lifetime_budget: 1, adset_daily_budget: 100, adset_lifetime_budget: 100 };
 const presu = (f: Fila, campo: string) => n(f[campo]) / (UNIDAD[campo] ?? 1);
 
-/** Fechas del periodo (hora de CDMX), para las columnas "Inicio/Fin del informe". */
-export function fechasPeriodo(p: Periodo, hoy = new Date(Date.now() - 6 * 3600000)): { inicio: string; fin: string } {
-  const iso = (d: Date) => d.toISOString().slice(0, 10);
-  const menos = (d: number) => new Date(hoy.getTime() - d * 86400000);
-  if (p === 'this_monthT') return { inicio: `${iso(hoy).slice(0, 8)}01`, fin: iso(hoy) };
-  const dias = Number(p.match(/\d+/)?.[0] ?? 30);
-  return { inicio: iso(menos(dias)), fin: iso(menos(1)) };
-}
 function venceYa(v: unknown): boolean {
   const t = v == null || v === '' ? NaN : Date.parse(String(v));
   return Number.isFinite(t) && t < Date.now();
@@ -124,7 +151,10 @@ const SEXO: Record<string, FilaDesglose['sexo']> = { male: 'Hombre', female: 'Mu
 
 export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: number }> {
   try {
-    const [ads, desg] = await Promise.all([windsor(CAMPOS_ANUNCIO, periodo), windsor(CAMPOS_DESGLOSE, periodo)]);
+    const opcional = (campos: string[]) => windsor(campos, periodo).catch((e) => { console.error('Windsor (opcional):', e); return [] as Fila[]; });
+    const [ads, desg, regs, ubics] = await Promise.all([
+      windsor(CAMPOS_ANUNCIO, periodo), windsor(CAMPOS_DESGLOSE, periodo), opcional(CAMPOS_REGION), opcional(CAMPOS_UBICACION),
+    ]);
     const conGasto = ads.filter((f) => f.ad_id && n(f.spend) > 0);
 
     // Varias filas del mismo anuncio (raro) se suman.
@@ -173,6 +203,10 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
       detalles[id] = {
         pagina: paginaId, enlace: enlace ?? preview, tipoResultado: tr.tipo,
         inicio: rango.inicio, fin: rango.fin, presupuesto: fi.presupuestoCampana ?? 0, ficha: fi,
+        formato: String(f.object_type ?? ''), segmentacion: resumirSegmentacion(f.adset_targeting),
+        cobro: String(f.adset_billing_event ?? ''), puja: String(f.adset_bid_strategy ?? ''),
+        inicioConjunto: String(f.adset_start_time ?? ''), finConjunto: String(f.adset_end_time ?? ''),
+        regiones: [], ubicaciones: [],
         video: {
           p25: n(f.video_p25_watched_actions_video_view), p50: n(f.video_p50_watched_actions_video_view), p75: n(f.video_p75_watched_actions_video_view),
           p95: n(f.video_p95_watched_actions_video_view), p100: n(f.video_p100_watched_actions_video_view),
@@ -195,6 +229,25 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
         tiempoPromedio: n(d.video_avg_time_watched_actions_video_view), thruplays: n(d.video_thruplay_watched_actions_video_view),
         reproducciones: n(d.video_play_actions_video_view), p25: n(d.video_p25_watched_actions_video_view), p50: n(d.video_p50_watched_actions_video_view),
         p75: n(d.video_p75_watched_actions_video_view), p95: n(d.video_p95_watched_actions_video_view), p100: n(d.video_p100_watched_actions_video_view),
+      });
+    }
+
+    const resultadoDe = (fila: Fila, id: string) => {
+      const a = porId.get(id);
+      const campo = a ? tipoResultado(a).campo : 'reach';
+      return campo === 'reach' ? n(fila.reach) : fila[campo] == null ? null : n(fila[campo]);
+    };
+    for (const r of regs) {
+      const det = detalles[String(r.ad_id ?? '')];
+      if (!det || n(r.spend) <= 0) continue;
+      (det.regiones ??= []).push({ region: String(r.region ?? 'Unknown'), gasto: r2(n(r.spend)), impresiones: n(r.impressions), alcance: n(r.reach), resultados: resultadoDe(r, String(r.ad_id)) });
+    }
+    for (const u of ubics) {
+      const det = detalles[String(u.ad_id ?? '')];
+      if (!det || n(u.spend) <= 0) continue;
+      (det.ubicaciones ??= []).push({
+        plataforma: PLATAFORMA[String(u.publisher_platform)] ?? String(u.publisher_platform ?? ''), posicion: POSICION[String(u.platform_position)] ?? String(u.platform_position ?? ''),
+        gasto: r2(n(u.spend)), impresiones: n(u.impressions), alcance: n(u.reach), resultados: resultadoDe(u, String(u.ad_id)) ?? 0,
       });
     }
 

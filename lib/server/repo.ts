@@ -1,7 +1,7 @@
 import 'server-only';
 import bcrypt from 'bcryptjs';
 import { q, tx } from './db';
-import type { Anuncio, BaseDatos, Cliente, Configuracion, CuentaPublicitaria, DetalleAnuncio, EstadoSync, Pagina, Periodo, PlantillaReporte } from '../tipos';
+import type { Monitoreo, Anuncio, BaseDatos, Cliente, Configuracion, CuentaPublicitaria, DetalleAnuncio, EstadoSync, Pagina, Periodo, PlantillaReporte } from '../tipos';
 import { PERIODOS } from '../defaults';
 
 const num = (v: unknown) => (v == null ? null : Number(v));
@@ -70,13 +70,13 @@ export async function leerEstadoSync(): Promise<EstadoSync[]> {
 }
 
 export async function leerBase(periodo: Periodo): Promise<BaseDatos> {
-  const [cuentas, clientes, anuncios, asignaciones, plantillas, config, paginas] = await Promise.all([
+  const [cuentas, clientes, anuncios, asignaciones, plantillas, config, paginas, monitoreos] = await Promise.all([
     leerCuentas(), leerClientes(), leerAnuncios(periodo),
     q<{ anuncio_id: string; cliente_id: string | null; fecha: Date }>('SELECT * FROM asignaciones'),
-    leerPlantillas(), leerConfig(), leerPaginas(),
+    leerPlantillas(), leerConfig(), leerPaginas(), leerMonitoreos(),
   ]);
   return {
-    cuentas, clientes, anuncios, plantillas, config, paginas,
+    cuentas, clientes, anuncios, plantillas, config, paginas, monitoreos,
     asignaciones: asignaciones.map((a) => ({ anuncioId: a.anuncio_id, clienteId: a.cliente_id, fecha: new Date(a.fecha).toISOString() })),
   };
 }
@@ -207,4 +207,32 @@ export async function agregarCuenta(idCrudo: unknown, nombre: unknown): Promise<
 
 export async function ocultarCuenta(id: string, oculta: boolean) {
   await q('UPDATE cuentas SET oculta = $2 WHERE id = $1', [id, oculta]);
+}
+
+/* ---------- Monitoreos ---------- */
+
+export async function leerMonitoreos(): Promise<Monitoreo[]> {
+  const rows = await q<{ id: string; nombre: string; cliente_id: string | null; anuncios: string[]; notas: string; creado: Date }>('SELECT * FROM monitoreos ORDER BY creado DESC');
+  return rows.map((r) => ({ id: r.id, nombre: r.nombre, clienteId: r.cliente_id, anuncios: r.anuncios ?? [], notas: r.notas, creado: new Date(r.creado).toISOString() }));
+}
+
+export async function guardarMonitoreo(m: Monitoreo) {
+  if (!ID_OK.test(m.id)) throw new ErrorValidacion('ID inválido.');
+  if (!m.nombre?.trim()) throw new ErrorValidacion('Ponle nombre al monitoreo.');
+  const anuncios = Array.from(new Set((m.anuncios ?? []).map(String).filter((x) => /^\d{3,30}$/.test(x))));
+  if (!anuncios.length) throw new ErrorValidacion('Selecciona al menos un anuncio.');
+  if (anuncios.length > 500) throw new ErrorValidacion('Máximo 500 anuncios por monitoreo.');
+  if (m.clienteId) {
+    const [c] = await q('SELECT id FROM clientes WHERE id = $1', [m.clienteId]);
+    if (!c) throw new ErrorValidacion('Cliente no existe.');
+  }
+  await q(
+    `INSERT INTO monitoreos (id, nombre, cliente_id, anuncios, notas) VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (id) DO UPDATE SET nombre = $2, cliente_id = $3, anuncios = $4, notas = $5`,
+    [m.id, m.nombre.trim().slice(0, 120), m.clienteId || null, JSON.stringify(anuncios), (m.notas ?? '').slice(0, 1000)],
+  );
+}
+
+export async function borrarMonitoreo(id: string) {
+  await q('DELETE FROM monitoreos WHERE id = $1', [id]);
 }

@@ -149,6 +149,21 @@ export interface VideoRetencion {
   tiempoPromedio: number;
 }
 
+export interface FilaRegion { region: string; gasto: number; impresiones: number; alcance: number; resultados: number | null }
+export interface FilaUbicacion { plataforma: string; posicion: string; gasto: number; impresiones: number; alcance: number; resultados: number }
+export interface Segmentacion {
+  edadMin: number | null;
+  edadMax: number | null;
+  generos: string;
+  lugares: string[];
+  audiencias: string[];
+  excluidas: string[];
+  intereses: string[];
+  plataformas: string[];
+  posiciones: string[];
+  advantage: boolean | null;
+}
+
 export interface DetalleAnuncio {
   pagina: string;
   enlace: string;
@@ -159,6 +174,14 @@ export interface DetalleAnuncio {
   video: VideoRetencion;
   desglose: FilaDesglose[];
   ficha?: FichaAnuncio;
+  regiones?: FilaRegion[];
+  ubicaciones?: FilaUbicacion[];
+  formato?: string;
+  segmentacion?: Segmentacion | null;
+  cobro?: string;
+  puja?: string;
+  inicioConjunto?: string;
+  finConjunto?: string;
 }
 
 /** Asignación fija de un anuncio a un cliente (manda sobre las reglas y sobrevive a cambios de nombre). */
@@ -202,6 +225,16 @@ export interface EstadoSync {
   filas: number;
 }
 
+/** Grupo de anuncios elegidos a mano para darles seguimiento y reportarlos juntos. */
+export interface Monitoreo {
+  id: ID;
+  nombre: string;
+  clienteId: ID | null;
+  anuncios: ID[];
+  notas?: string;
+  creado?: string;
+}
+
 export interface BaseDatos {
   cuentas: CuentaPublicitaria[];
   clientes: Cliente[];
@@ -210,4 +243,5 @@ export interface BaseDatos {
   plantillas: PlantillaReporte[];
   config: Configuracion;
   paginas: Pagina[];
+  monitoreos: Monitoreo[];
 }

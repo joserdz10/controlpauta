@@ -4,11 +4,11 @@
  * Lee y guarda todo en el servidor (/api/admin/*). Las pantallas usan useDatos().
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import type { BaseDatos, Cliente, Configuracion, CuentaPublicitaria, DetalleAnuncio, EstadoSync, Pagina, Periodo, PlantillaReporte } from './tipos';
+import type { Monitoreo, BaseDatos, Cliente, Configuracion, CuentaPublicitaria, DetalleAnuncio, EstadoSync, Pagina, Periodo, PlantillaReporte } from './tipos';
 import { PERIODOS } from './defaults';
 
 const VACIA: BaseDatos = {
-  cuentas: [], clientes: [], anuncios: [], asignaciones: [], plantillas: [], paginas: [],
+  cuentas: [], clientes: [], anuncios: [], asignaciones: [], plantillas: [], paginas: [], monitoreos: [],
   config: { agencia: '', colorMarca: '#3d5afe', convencionNombres: '', windsorConectado: false, metaConectado: false, sincronizacionHora: '03:00' },
 };
 
@@ -42,6 +42,8 @@ interface Acciones {
   guardarPlantilla: (p: PlantillaReporte) => Promise<void>;
   guardarConfig: (c: Partial<Configuracion>, paginas?: Pagina[]) => Promise<void>;
   sincronizar: (alAvanzar?: (texto: string) => void) => Promise<string[]>;
+  guardarMonitoreo: (m: Monitoreo) => Promise<void>;
+  borrarMonitoreo: (id: string) => Promise<void>;
 }
 
 const Ctx = createContext<Acciones | null>(null);
@@ -124,6 +126,15 @@ export function ProveedorDatos({ children }: { children: React.ReactNode }) {
     setDb((d) => ({ ...d, config: r.config, paginas: r.paginas }));
   }, []);
 
+  const guardarMonitoreo = useCallback(async (m: Monitoreo) => {
+    const r = await api<{ monitoreos: Monitoreo[] }>('/api/admin/monitoreos', { method: 'PUT', body: JSON.stringify(m) });
+    setDb((d) => ({ ...d, monitoreos: r.monitoreos }));
+  }, []);
+  const borrarMonitoreo = useCallback(async (id: string) => {
+    const r = await api<{ monitoreos: Monitoreo[] }>(`/api/admin/monitoreos?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    setDb((d) => ({ ...d, monitoreos: r.monitoreos }));
+  }, []);
+
   /** Actualiza todos los periodos (uno por llamada) y, si hay token, los datos de Meta. */
   const sincronizar = useCallback(async (alAvanzar?: (t: string) => void) => {
     const errores: string[] = [];
@@ -149,8 +160,8 @@ export function ProveedorDatos({ children }: { children: React.ReactNode }) {
 
   const valor = useMemo(() => ({
     db, cuentasOcultas, detalles, sync, usuario, periodo, setPeriodo, listo, cargando, error, recargar,
-    guardarCliente, borrarCliente, asignar, quitarAsignaciones, guardarCuenta, accionCuenta, guardarPlantilla, guardarConfig, sincronizar,
-  }), [accionCuenta, cuentasOcultas, db, detalles, sync, usuario, periodo, setPeriodo, listo, cargando, error, recargar, guardarCliente, borrarCliente, asignar, quitarAsignaciones, guardarCuenta, guardarPlantilla, guardarConfig, sincronizar]);
+    guardarCliente, borrarCliente, asignar, quitarAsignaciones, guardarCuenta, accionCuenta, guardarPlantilla, guardarConfig, sincronizar, guardarMonitoreo, borrarMonitoreo,
+  }), [guardarMonitoreo, borrarMonitoreo, accionCuenta, cuentasOcultas, db, detalles, sync, usuario, periodo, setPeriodo, listo, cargando, error, recargar, guardarCliente, borrarCliente, asignar, quitarAsignaciones, guardarCuenta, guardarPlantilla, guardarConfig, sincronizar]);
 
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>;
 }
