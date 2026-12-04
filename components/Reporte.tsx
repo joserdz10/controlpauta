@@ -22,8 +22,19 @@ function csv(ads: Anuncio[], m: PlantillaReporte['metricaPrincipal'], nombre: st
   const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = `${nombre}.csv`; el.click(); URL.revokeObjectURL(el.href);
 }
 
-export default function Reporte({ cliente, anuncios, plantilla, periodo, detalles, agencia = 'Pautas', actualizado }: { cliente: Cliente; anuncios: Anuncio[]; plantilla: PlantillaReporte; periodo: string; detalles: Record<string, DetalleAnuncio>; agencia?: string; actualizado?: string | null }) {
+export default function Reporte({ cliente, anuncios: todos, plantilla, periodo, detalles, agencia = 'Pautas', actualizado, onGuardarSeleccion }: {
+  cliente: Cliente; anuncios: Anuncio[]; plantilla: PlantillaReporte; periodo: string; detalles: Record<string, DetalleAnuncio>;
+  agencia?: string; actualizado?: string | null;
+  /** Si se da, aparece "Guardar como monitoreo" con los anuncios seleccionados. */
+  onGuardarSeleccion?: (ids: string[]) => void;
+}) {
   const DETALLES = detalles;
+  // Selección con casillas: si hay anuncios marcados, TODO el reporte se calcula solo con ellos.
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const selValida = useMemo(() => todos.filter((a) => sel.has(a.id)).map((a) => a.id), [todos, sel]);
+  const anuncios = useMemo(() => (selValida.length ? todos.filter((a) => selValida.includes(a.id)) : todos), [todos, selValida]);
+  const filtrando = selValida.length > 0;
+  const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const m = plantilla.metricaPrincipal;
   const t = totales(anuncios);
   const principal = anuncios.reduce((s, a) => s + valorPrincipal(a, m), 0);
@@ -36,6 +47,12 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo, detalle
     if (orden === 'costo') { const ca = valorPrincipal(a, m) ? a.inversion / valorPrincipal(a, m) : Infinity; const cb = valorPrincipal(b, m) ? b.inversion / valorPrincipal(b, m) : Infinity; return ca - cb; }
     return b.inversion - a.inversion;
   }), [anuncios, orden, m]);
+  const ordenTabla = useMemo(() => [...todos].sort((a, b) => {
+    if (orden === 'principal') return valorPrincipal(b, m) - valorPrincipal(a, m);
+    if (orden === 'costo') { const ca = valorPrincipal(a, m) ? a.inversion / valorPrincipal(a, m) : Infinity; const cb = valorPrincipal(b, m) ? b.inversion / valorPrincipal(b, m) : Infinity; return ca - cb; }
+    return b.inversion - a.inversion;
+  }), [todos, orden, m]);
+  const todosMarcados = todos.length > 0 && todos.every((a) => sel.has(a.id));
 
   const mejor = [...anuncios].filter((a) => valorPrincipal(a, m) > 0 && a.inversion > 200).sort((a, b) => a.inversion / valorPrincipal(a, m) - b.inversion / valorPrincipal(b, m))[0];
 
@@ -64,13 +81,31 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo, detalle
         <h1 style={{ marginTop: 4 }}>{cliente.nombre}</h1>
       </div>
 
+      {todos.length > 1 && ver('anuncios') && (
+        <div className={`no-print seleccion${filtrando ? ' on' : ''}`}>
+          {filtrando ? (
+            <>
+              <span><b>Reporte de {selValida.length} de {todos.length} anuncios seleccionados.</b> Todas las cifras, gráficas y descargas son solo de esos.</span>
+              <span className="acciones">
+                <a className="btn btn-sm" href="#tabla-anuncios">Cambiar selección</a>
+                {onGuardarSeleccion && <button className="btn btn-sm" onClick={() => onGuardarSeleccion(selValida)}>Guardar como monitoreo</button>}
+                <button className="btn btn-sm" onClick={() => setSel(new Set())}>Ver todos de nuevo</button>
+              </span>
+            </>
+          ) : (
+            <span className="small">Para un reporte de solo algunos anuncios, márcalos en la tabla <a href="#tabla-anuncios">Resultados por anuncio</a>: todo el reporte se recalcula con los seleccionados.</span>
+          )}
+        </div>
+      )}
+      {filtrando && <p className="small muted" style={{ marginTop: -6 }}>Selección: {anuncios.map((a) => a.nombre).join(' · ')}</p>}
+
       <div className="acciones no-print" style={{ marginBottom: 16 }}>
         <button className="btn btn-p" onClick={() => descargarCSV(tablaAdsManager(ordenados, DETALLES), `${cliente.nombre} - ${periodo}`)} disabled={!conDetalle.length} title="Mismas 47 columnas que el export de Ads Manager">Descargar formato Ads Manager (CSV)</button>
         <button className="btn" onClick={() => csv(ordenados, m, `resumen-${cliente.nombre}`)} disabled={!anuncios.length}>Resumen por anuncio (CSV)</button>
         <button className="btn" onClick={() => window.print()}>Descargar PDF</button>
       </div>
 
-      {anuncios.length === 0 ? <div className="card vacio">No hay anuncios de este cliente en el periodo.</div> : <>
+      {todos.length === 0 ? <div className="card vacio">No hay anuncios de este cliente en el periodo.</div> : <>
         {ver('resumen') && <>
           <p className="lead">
             Se invirtieron <b>{fmt(t.inversion)}</b> en <b>{t.anuncios}</b> anuncios, que lograron <b>{fint(principal)} {ETQ_METRICA[m].toLowerCase()}</b>
@@ -148,9 +183,9 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo, detalle
         )}
 
         {ver('anuncios') && (
-          <section className="card">
+          <section className="card" id="tabla-anuncios" style={{ scrollMarginTop: 80 }}>
             <div className="card-h">
-              <h2>Resultados por anuncio</h2>
+              <div><h2>Resultados por anuncio</h2><p className="muted small no-print" style={{ margin: 0 }}>Marca las casillas para hacer el reporte y las estadísticas solo de esos anuncios.</p></div>
               <label className="campo no-print" style={{ flexDirection: 'row', alignItems: 'center' }}>Ordenar por
                 <select className="inp" style={{ width: 'auto' }} value={orden} onChange={(e) => setOrden(e.target.value as typeof orden)}>
                   <option value="inversion">Inversión</option><option value="principal">{ETQ_METRICA[m]}</option><option value="costo">Más eficiente</option>
@@ -159,17 +194,18 @@ export default function Reporte({ cliente, anuncios, plantilla, periodo, detalle
             </div>
             <div className="tw">
               <table>
-                <thead><tr><th className="l">Anuncio</th><th className="l">Página</th><th>Inversión</th><th>{ETQ_METRICA[m]}</th><th>Costo c/u</th><th>Impresiones</th><th>Alcance</th><th>Frecuencia</th><th>CPM</th>{ver('enlaces') && <th className="l">Publicación</th>}</tr></thead>
+                <thead><tr><th className="l no-print" style={{ width: 32 }}><input type="checkbox" checked={todosMarcados} onChange={() => setSel(todosMarcados ? new Set() : new Set(todos.map((a) => a.id)))} aria-label="Seleccionar todos" /></th><th className="l">Anuncio</th><th className="l">Página</th><th>Inversión</th><th>{ETQ_METRICA[m]}</th><th>Costo c/u</th><th>Impresiones</th>{m !== 'alcance' && <th>Alcance</th>}<th>Frecuencia</th><th>CPM</th>{ver('enlaces') && <th className="l">Publicación</th>}</tr></thead>
                 <tbody>
-                  {ordenados.map((a) => { const r = valorPrincipal(a, m); return (
-                    <tr key={a.id}>
+                  {(filtrando ? ordenTabla : ordenados).map((a) => { const r = valorPrincipal(a, m); const marcado = sel.has(a.id); return (
+                    <tr key={a.id} className={filtrando && !marcado ? 'fuera' : undefined} style={marcado ? { background: 'var(--brand-soft)' } : undefined}>
+                      <td className="l no-print"><input type="checkbox" checked={marcado} onChange={() => toggle(a.id)} aria-label={`Seleccionar ${a.nombre}`} /></td>
                       <td className="nombre">{a.nombre}</td>
                       <td className="l">{a.pagina}</td>
                       <td>{fmt(a.inversion)}</td>
                       <td>{fint(r)}</td>
                       <td>{fmt(r ? a.inversion / r : null, 3)}</td>
                       <td>{fint(a.impresiones)}</td>
-                      <td>{fint(a.alcance)}</td>
+                      {m !== 'alcance' && <td>{fint(a.alcance)}</td>}
                       <td>{a.frecuencia.toFixed(2)}</td>
                       <td>{fmt(a.impresiones ? (a.inversion / a.impresiones) * 1000 : null)}</td>
                       {ver('enlaces') && <td className="l"><Enlaces a={a} /></td>}

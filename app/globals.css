@@ -153,3 +153,9 @@ th.sort { cursor: pointer; user-select: none; }
 .aviso.warn { background: var(--warn-soft); color: var(--warn); }
 .aviso.bad { background: var(--bad-soft); color: var(--bad); }
 @media (max-width: 860px) { .estado, .aviso { padding-left: 16px; padding-right: 16px; } }
+
+/* Selección de anuncios dentro del reporte */
+.seleccion { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 14px; border: 1px dashed var(--line); border-radius: var(--radius); background: var(--panel); }
+.seleccion.on { border: 1px solid var(--brand); background: var(--brand-soft); position: sticky; top: 8px; z-index: 4; }
+tr.fuera td { opacity: .45; }
+@media print { tr.fuera { display: none; } }

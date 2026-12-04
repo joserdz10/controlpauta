@@ -1,7 +1,7 @@
 'use client';
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useDatos } from '@/lib/store';
 import type { PlantillaReporte, SeccionReporte } from '@/lib/tipos';
 import { anunciosDeCliente, nuevoId } from '@/lib/logica';
@@ -15,7 +15,8 @@ const SECCIONES: [SeccionReporte, string][] = [
 
 function Reportes() {
   const params = useSearchParams();
-  const { db, detalles, sync, periodo, guardarPlantilla } = useDatos();
+  const { db, detalles, sync, periodo, guardarPlantilla, guardarMonitoreo } = useDatos();
+  const router = useRouter();
   const [clienteId, setClienteId] = useState(params.get('cliente') ?? '');
   const [editando, setEditando] = useState<PlantillaReporte | null>(null);
   const [err, setErr] = useState('');
@@ -69,7 +70,14 @@ function Reportes() {
 
         {!cliente || !plantilla ? <div className="card vacio">Da de alta un cliente para ver su reporte. <Link href="/admin/clientes/editar">Nuevo cliente</Link></div> : (
           <Reporte cliente={cliente} anuncios={anunciosDeCliente(db, cliente.id)} plantilla={plantilla} periodo={PERIODOS[periodo]}
-            detalles={detalles} agencia={db.config.agencia} actualizado={sync.find((s) => s.periodo === periodo)?.at} />
+            detalles={detalles} agencia={db.config.agencia} actualizado={sync.find((s) => s.periodo === periodo)?.at}
+            onGuardarSeleccion={async (ids) => {
+              const id = nuevoId('m');
+              try {
+                await guardarMonitoreo({ id, nombre: `${cliente.nombre} · selección del ${new Date().toLocaleDateString('es-MX')}`, clienteId: cliente.id, anuncios: ids, notas: '' });
+                router.push(`/admin/monitoreo/ver?id=${id}`);
+              } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo guardar'); }
+            }} />
         )}
       </div>
     </>
