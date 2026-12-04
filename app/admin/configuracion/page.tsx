@@ -46,6 +46,7 @@ export default function Configuracion() {
         <section className="card">
           <h2>Páginas de Facebook</h2>
           <p className="ayuda" style={{ marginTop: 0 }}>Páginas detectadas en tus anuncios. {db.config.metaConectado ? 'Los nombres se leen de Meta; puedes corregirlos.' : 'Ponles nombre para usarlas en las reglas "La página de Facebook es…" y en los reportes.'}</p>
+          {paginas.length > 0 && <div className="acciones" style={{ margin: '8px 0' }}><button className="btn btn-p btn-sm" onClick={guardar}>Guardar nombres de páginas</button>{estado && <span className="small muted">{estado}</span>}</div>}
           {paginas.length === 0 ? <p className="muted small">Aparecerán después de la primera actualización.</p> : (
             <div className="tw" style={{ marginTop: 10 }}>
               <table>

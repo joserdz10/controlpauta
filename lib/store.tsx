@@ -123,7 +123,12 @@ export function ProveedorDatos({ children }: { children: React.ReactNode }) {
   }, []);
   const guardarConfig = useCallback(async (c: Partial<Configuracion>, paginas?: Pagina[]) => {
     const r = await api<{ config: Configuracion; paginas: Pagina[] }>('/api/admin/config', { method: 'PUT', body: JSON.stringify({ config: c, paginas }) });
-    setDb((d) => ({ ...d, config: r.config, paginas: r.paginas }));
+    // Aplica al momento los nombres de página a los anuncios que ya están cargados.
+    const nombre = new Map(r.paginas.filter((p) => p.nombre.trim()).map((p) => [p.id, p.nombre.trim()]));
+    setDb((d) => ({
+      ...d, config: r.config, paginas: r.paginas,
+      anuncios: d.anuncios.map((a) => (a.paginaId ? { ...a, pagina: nombre.get(a.paginaId) ?? a.paginaId } : a)),
+    }));
   }, []);
 
   const guardarMonitoreo = useCallback(async (m: Monitoreo) => {
