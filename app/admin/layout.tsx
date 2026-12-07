@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ProveedorDatos, useDatos } from '@/lib/store';
 import { resolverAnuncio } from '@/lib/logica';
-import { PERIODOS } from '@/lib/defaults';
+import { PERIODOS, fechasPeriodo } from '@/lib/defaults';
 import type { Periodo } from '@/lib/tipos';
 
 const NAV = [
@@ -21,6 +21,9 @@ const NAV = [
   { grupo: 'Sistema' },
   { href: '/admin/configuracion', label: 'Configuración' },
 ] as const;
+
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const corta = (f: string) => `${Number(f.slice(8, 10))} ${MESES[Number(f.slice(5, 7)) - 1]}`;
 
 function hace(iso: string | null) {
   if (!iso) return 'nunca';
@@ -77,12 +80,16 @@ function Estructura({ children }: { children: React.ReactNode }) {
             </select>
           </label>
           <span className="small muted">
+            {(() => { const f = fechasPeriodo(periodo); return <>{corta(f.inicio)} – {corta(f.fin)} (incluye hoy) · </>; })()}
             {cargando ? 'Cargando…' : est?.at ? <>Datos de Meta actualizados {hace(est.at)}{!est.ok && <span style={{ color: 'var(--bad)' }}> · falló la última vez: {est.mensaje}</span>}</> : 'Este periodo aún no tiene datos'}
           </span>
           <span style={{ flex: 1 }} />
           {progreso ? <span className="small">{progreso}</span> : <button className="btn btn-sm" onClick={actualizar} disabled={!db.config.windsorConectado}>Actualizar ahora</button>}
         </div>
         {error && <div className="aviso bad">{error}</div>}
+        {!cargando && !progreso && est?.at && Date.now() - new Date(est.at).getTime() > 3 * 3600000 && (
+          <div className="aviso warn">Estos datos tienen más de 3 horas ({hace(est.at)}), por eso el gasto puede no cuadrar con el Administrador de anuncios. Da clic en <b>Actualizar ahora</b>; si se repite, revisa en Vercel → Settings → Cron Jobs que la actualización automática esté corriendo.</div>
+        )}
         {!db.config.windsorConectado && listo && !error && <div className="aviso warn">Falta la variable WINDSOR_API_KEY en Vercel: sin ella no se pueden traer los anuncios.</div>}
         {nunca && db.config.windsorConectado && !progreso && <div className="aviso warn">Aún no hay datos. Da clic en <b>Actualizar ahora</b> para traer tus anuncios (tarda 1–3 minutos la primera vez).</div>}
         {erroresSync.length > 0 && <div className="aviso bad">Hubo problemas al actualizar:<ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{erroresSync.map((e, i) => <li key={i}>{e}</li>)}</ul></div>}

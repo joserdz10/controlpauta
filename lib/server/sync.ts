@@ -112,7 +112,9 @@ async function windsor(campos: string[], periodo: Periodo): Promise<Fila[]> {
   const key = process.env.WINDSOR_API_KEY;
   if (!key) throw new Error('Falta WINDSOR_API_KEY en Vercel.');
   const base = process.env.WINDSOR_BASE_URL || 'https://connectors.windsor.ai';
-  const params = new URLSearchParams({ api_key: key, fields: campos.join(','), date_preset: periodo });
+  // Los periodos incluyen el día de hoy (sufijo T de Windsor) para cuadrar con Ads Manager.
+  const preset = /^last_\d+d$/.test(periodo) ? `${periodo}T` : periodo;
+  const params = new URLSearchParams({ api_key: key, fields: campos.join(','), date_preset: preset });
   const res = await fetch(`${base}/facebook?${params}`, { cache: 'no-store', signal: AbortSignal.timeout(120_000) });
   if (!res.ok) {
     const txt = (await res.text().catch(() => '')).slice(0, 200);
@@ -258,10 +260,11 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
         await db.query(`INSERT INTO anuncios (periodo, id, datos) SELECT $1, x->>'id', x FROM jsonb_array_elements($2::jsonb) x`, [periodo, JSON.stringify(anuncios)]);
         await db.query(`INSERT INTO detalles (periodo, id, datos) SELECT $1, k, v FROM jsonb_each($2::jsonb) AS t(k, v)`, [periodo, JSON.stringify(detalles)]);
       }
-      for (const [id, c] of cuentas) {
+      // Orden fijo para que varias sincronizaciones en paralelo no se bloqueen entre sí.
+      for (const [id, c] of [...cuentas].sort(([a], [b]) => a.localeCompare(b))) {
         await db.query('INSERT INTO cuentas (id, nombre, moneda, windsor_visto) VALUES ($1,$2,$3, now()) ON CONFLICT (id) DO UPDATE SET nombre = $2, moneda = $3, windsor_visto = now()', [id, c.nombre, c.moneda]);
       }
-      for (const p of paginas) await db.query('INSERT INTO paginas (id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [p]);
+      for (const p of [...paginas].sort()) await db.query('INSERT INTO paginas (id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [p]);
       await db.query(
         `INSERT INTO sync_log (periodo, at, ok, mensaje, filas) VALUES ($1, now(), true, $2, $3)
          ON CONFLICT (periodo) DO UPDATE SET at = now(), ok = true, mensaje = $2, filas = $3`,

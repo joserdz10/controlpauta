@@ -41,5 +41,6 @@ export function fechasPeriodo(p: Periodo, hoy = new Date(Date.now() - 6 * 360000
   const menos = (d: number) => new Date(hoy.getTime() - d * 86400000);
   if (p === 'this_monthT') return { inicio: `${iso(hoy).slice(0, 8)}01`, fin: iso(hoy) };
   const dias = Number(p.match(/\d+/)?.[0] ?? 30);
-  return { inicio: iso(menos(dias)), fin: iso(menos(1)) };
+  // Incluyen hoy (Windsor *_dT): N días contando el día en curso (verificado: last_7dT = 1–7 dic).
+  return { inicio: iso(menos(dias - 1)), fin: iso(hoy) };
 }
