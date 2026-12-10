@@ -54,6 +54,9 @@ function resumirSegmentacion(crudo: unknown): import('../tipos').Segmentacion | 
     };
   } catch { return null; }
 }
+/** Alcance por campaña: Meta lo da sin contar dos veces a la misma persona. */
+const CAMPOS_CAMPANA = ['campaign_id', 'reach'];
+
 const CAMPOS_DESGLOSE = [
   'account_id', 'ad_id', 'age', 'gender', 'spend', 'impressions', 'reach', 'frequency', 'clicks',
   'video_thruplay_watched_actions_video_view', 'actions_lead', 'actions_onsite_conversion_messaging_conversation_started_7d',
@@ -154,8 +157,8 @@ const SEXO: Record<string, FilaDesglose['sexo']> = { male: 'Hombre', female: 'Mu
 export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: number }> {
   try {
     const opcional = (campos: string[]) => windsor(campos, periodo).catch((e) => { console.error('Windsor (opcional):', e); return [] as Fila[]; });
-    const [ads, desg, regs, ubics] = await Promise.all([
-      windsor(CAMPOS_ANUNCIO, periodo), windsor(CAMPOS_DESGLOSE, periodo), opcional(CAMPOS_REGION), opcional(CAMPOS_UBICACION),
+    const [ads, desg, regs, ubics, camps] = await Promise.all([
+      windsor(CAMPOS_ANUNCIO, periodo), windsor(CAMPOS_DESGLOSE, periodo), opcional(CAMPOS_REGION), opcional(CAMPOS_UBICACION), opcional(CAMPOS_CAMPANA),
     ]);
     const conGasto = ads.filter((f) => f.ad_id && n(f.spend) > 0);
 
@@ -251,6 +254,16 @@ export async function sincronizarPeriodo(periodo: Periodo): Promise<{ filas: num
         plataforma: PLATAFORMA[String(u.publisher_platform)] ?? String(u.publisher_platform ?? ''), posicion: POSICION[String(u.platform_position)] ?? String(u.platform_position ?? ''),
         gasto: r2(n(u.spend)), impresiones: n(u.impressions), alcance: n(u.reach), resultados: resultadoDe(u, String(u.ad_id)) ?? 0,
       });
+    }
+
+    // Alcance deduplicado por campaña, para el total del reporte.
+    const alcanceCamp = new Map<string, number>();
+    for (const c of camps) if (c.campaign_id) alcanceCamp.set(String(c.campaign_id), (alcanceCamp.get(String(c.campaign_id)) ?? 0) + n(c.reach));
+    const porCampana = new Map<string, number>();
+    for (const det of Object.values(detalles)) { const c = det.ficha?.campanaId; if (c) porCampana.set(c, (porCampana.get(c) ?? 0) + 1); }
+    for (const det of Object.values(detalles)) {
+      const c = det.ficha?.campanaId;
+      if (c && alcanceCamp.get(c)) { det.alcanceCampana = alcanceCamp.get(c); det.anunciosCampana = porCampana.get(c); }
     }
 
     await tx(async (db) => {

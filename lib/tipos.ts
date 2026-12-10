@@ -182,6 +182,9 @@ export interface DetalleAnuncio {
   puja?: string;
   inicioConjunto?: string;
   finConjunto?: string;
+  /** Alcance deduplicado de toda su campaña y cuántos anuncios con gasto tiene esa campaña (para el total del reporte). */
+  alcanceCampana?: number;
+  anunciosCampana?: number;
 }
 
 /** Asignación fija de un anuncio a un cliente (manda sobre las reglas y sobrevive a cambios de nombre). */

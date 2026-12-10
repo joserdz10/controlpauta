@@ -65,6 +65,26 @@ export function columnas(moneda: string): { titulo: string; valor: (c: Ctx) => C
 const ORDEN_EDAD = ['18-24', '25-34', '35-44', '45-54', '55-64', '65+', 'Unknown'];
 const ORDEN_SEXO = ['Hombre', 'Mujer', 'Sin dato'];
 
+/**
+ * Alcance total de un grupo de anuncios. Meta no suma personas repetidas, así que:
+ * si se eligió una campaña completa se usa el alcance de la campaña; si no, el de cada anuncio.
+ * `exacto` es falso cuando se suman varias campañas o anuncios sueltos (Ads Manager puede dar algo menos).
+ */
+export function alcanceTotal(anuncios: Anuncio[], detalles: Record<string, DetalleAnuncio>): { alcance: number; exacto: boolean } {
+  const grupos = new Map<string, Anuncio[]>();
+  for (const a of anuncios) {
+    const c = detalles[a.id]?.ficha?.campanaId || `ad-${a.id}`;
+    grupos.set(c, [...(grupos.get(c) ?? []), a]);
+  }
+  let alcance = 0, partes = 0;
+  for (const lista of grupos.values()) {
+    const d = detalles[lista[0]!.id];
+    if (d?.alcanceCampana && d.anunciosCampana === lista.length) { alcance += d.alcanceCampana; partes += 1; }
+    else { alcance += lista.reduce((s, a) => s + (a.alcance || 0), 0); partes += lista.length; }
+  }
+  return { alcance, exacto: partes <= 1 };
+}
+
 /** Filas del formato: [encabezados, totales, ...detalle]. */
 export function tablaAdsManager(anuncios: Anuncio[], detalles: Record<string, DetalleAnuncio>, moneda = 'MXN'): Celda[][] {
   const cols = columnas(moneda);
@@ -86,14 +106,17 @@ export function tablaAdsManager(anuncios: Anuncio[], detalles: Record<string, De
     }
   }
 
-  // Fila de totales, como en Ads Manager. Alcance y frecuencia quedan vacíos:
-  // el alcance total no es la suma (una persona puede ver varios anuncios).
+  // Fila de totales, como en Ads Manager. El alcance no es la suma de las filas
+  // (una persona aparece en varias): se toma del nivel campaña o anuncio.
+  const conDatos = anuncios.filter((a) => detalles[a.id]?.desglose?.length);
+  const al = alcanceTotal(conDatos, detalles).alcance;
   const tipos = new Set(anuncios.map((a) => detalles[a.id]?.tipoResultado).filter(Boolean));
   const tot: Celda[] = cols.map(() => '');
   const pon = (titulo: string, v: Celda) => { const i = cols.findIndex((c) => c.titulo === titulo); if (i >= 0) tot[i] = v; };
   pon('Tipo de resultado', tipos.size === 1 ? [...tipos][0]! : 'Varios');
   pon('Resultados', t.res); pon('Costo por resultado', div(t.gasto, t.res)); pon(`Monto gastado (${moneda})`, Math.round(t.gasto * 100) / 100);
-  pon('Impresiones', t.imp); pon('CPM (costo por mil impresiones)', t.imp ? (t.gasto / t.imp) * 1000 : null); pon('Espectadores', t.esp);
+  pon('Impresiones', t.imp); pon('CPM (costo por mil impresiones)', t.imp ? (t.gasto / t.imp) * 1000 : null); pon('Espectadores', t.esp || null);
+  pon('Alcance', al || null); pon('Frecuencia', al ? Math.round((t.imp / al) * 1e6) / 1e6 : null);
   pon('Tiempo promedio de reproducción del video', t.rep ? Math.round((t.tiempoPond / t.rep) * 10) / 10 : null);
   pon('Reproducciones de video hasta el 25%', t.p25); pon('Reproducciones de video hasta el 50%', t.p50); pon('Reproducciones de video hasta el 75%', t.p75);
   pon('Reproducciones de video hasta el 95%', t.p95); pon('Reproducciones de video hasta el 100%', t.p100);

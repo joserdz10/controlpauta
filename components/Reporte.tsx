@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { Anuncio, Cliente, DetalleAnuncio, PlantillaReporte } from '@/lib/tipos';
 import { fint, fmt, fpct, totales } from '@/lib/logica';
 import { Tile } from './ui';
-import { descargarCSV, tablaAdsManager } from '@/lib/formatoAdsManager';
+import { alcanceTotal, descargarCSV, tablaAdsManager } from '@/lib/formatoAdsManager';
 
 const EDADES = ['18-24', '25-34', '35-44', '45-54', '55-64', '65+'];
 const ETQ_METRICA: Record<PlantillaReporte['metricaPrincipal'], string> = {
@@ -226,6 +226,7 @@ export default function Reporte({ cliente, anuncios: todos, plantilla, periodo, 
 function TablaCompleta({ anuncios, detalles }: { anuncios: Anuncio[]; detalles: Record<string, DetalleAnuncio> }) {
   const [abierta, setAbierta] = useState(false);
   const tabla = useMemo(() => (abierta ? tablaAdsManager(anuncios, detalles) : null), [abierta, anuncios, detalles]);
+  const exacto = useMemo(() => alcanceTotal(anuncios.filter((a) => detalles[a.id]?.desglose?.length), detalles).exacto, [anuncios, detalles]);
   const fmtCelda = (v: string | number | null) => (v == null || v === '' ? '' : typeof v === 'number' ? (Number.isInteger(v) ? fint(v) : v.toLocaleString('es-MX', { maximumFractionDigits: 4 })) : v);
   return (
     <section className="card">
@@ -246,6 +247,14 @@ function TablaCompleta({ anuncios, detalles }: { anuncios: Anuncio[]; detalles: 
             </tbody>
           </table>
         </div>
+      )}
+      {tabla && (
+        <p className="muted small" style={{ margin: '10px 0 0' }}>
+          {exacto
+            ? 'Alcance y frecuencia del total vienen de Meta sin contar dos veces a la misma persona, igual que en Ads Manager.'
+            : 'Alcance del total aproximado: incluye varias campañas o anuncios sueltos y Meta no permite quitar a las personas que vieron más de uno. En Ads Manager puede salir algo menor.'}
+          {' '}Espectadores: Meta no entrega esta métrica a Windsor, por eso queda vacía.
+        </p>
       )}
     </section>
   );
