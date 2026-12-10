@@ -14,7 +14,7 @@ function Estado({ c }: { c: CuentaPublicitaria }) {
     <div className="acciones" style={{ gap: 6 }}>
       {c.windsorVisto ? <span className="tag ok" title={`Última vez: ${new Date(c.windsorVisto).toLocaleString('es-MX')}`}>Windsor ✓</span>
         : <span className="tag warn" title="Aún no llegan anuncios de esta cuenta desde Windsor">Windsor: pendiente</span>}
-      {!db.config.metaConectado ? <span className="tag">Meta: sin token</span>
+      {!db.config.metaConectado ? <span className="tag">Meta: sin conectar</span>
         : c.metaOk ? <span className="tag ok">Meta ✓</span>
         : c.metaOk === false ? <span className="tag bad" title={c.metaError ?? ''}>Meta: sin acceso</span>
         : <span className="tag">Meta: sin revisar</span>}
@@ -145,7 +145,7 @@ function AgregarCuenta({ alCerrar }: { alCerrar: () => void }) {
           <ol style={{ lineHeight: 1.9, paddingLeft: 20, margin: 0 }}>
             <li><b>Registrada en la plataforma</b> ✓ <span className="muted small">(ID {res.id})</span></li>
             <li><b>Meta (topes y presupuestos):</b>{' '}
-              {!db.config.metaConectado ? <span className="muted">sin token de Meta; el tope se captura a mano.</span>
+              {!db.config.metaConectado ? <span className="muted">Meta sin conectar (Configuración → Conexiones); el tope se captura a mano.</span>
                 : res.meta?.ok ? <span style={{ color: 'var(--ok)' }}>✓ leída{res.meta.nombre ? ` — ${res.meta.nombre}` : ''}</span>
                 : <span style={{ color: 'var(--bad)' }}>✗ {res.meta?.error}. Comparte la cuenta con tu Business Manager y asígnala al usuario del sistema con “Ver rendimiento”; luego usa “Verificar con Meta”.</span>}
             </li>

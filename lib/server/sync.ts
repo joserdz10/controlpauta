@@ -2,6 +2,7 @@ import 'server-only';
 import { q, tx } from './db';
 import type { Anuncio, DetalleAnuncio, FilaDesglose, Periodo } from '../tipos';
 import { fechasPeriodo } from '../defaults';
+import { graph as graphMeta, metaDisponible, todas as todasMeta } from './meta';
 
 /* =========================================================================
  * WINDSOR → anuncios y desglose por edad/sexo, guardados por periodo.
@@ -366,31 +367,13 @@ export async function sincronizarPresupuestos(): Promise<{ cuentas: number }> {
 }
 
 /* =========================================================================
- * META (opcional, con META_ACCESS_TOKEN) → límite diario, comprometido, gasto de hoy,
+ * META (opcional: META_ACCESS_TOKEN o conexión con Facebook) → límite diario, comprometido, gasto de hoy,
  * estado de la cuenta y nombres de páginas.
  * ========================================================================= */
 
-async function graph<T>(ruta: string, params: Record<string, string> = {}): Promise<T> {
-  const token = process.env.META_ACCESS_TOKEN!;
-  const ver = process.env.META_API_VERSION || 'v25.0';
-  const u = new URL(`${process.env.META_BASE_URL || 'https://graph.facebook.com'}/${ver}/${ruta}`);
-  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
-  const res = await fetch(u, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(30_000) });
-  const j = (await res.json()) as T & { error?: { message?: string } };
-  if (!res.ok || j.error) throw new Error(`Meta: ${j.error?.message ?? res.status}`);
-  return j;
-}
-
-async function todas<T>(ruta: string, params: Record<string, string>): Promise<T[]> {
-  const out: T[] = [];
-  let r = await graph<{ data: T[]; paging?: { cursors?: { after?: string }; next?: string } }>(ruta, { ...params, limit: '200' });
-  out.push(...r.data);
-  for (let i = 0; i < 20 && r.paging?.next && r.paging.cursors?.after; i++) {
-    r = await graph(ruta, { ...params, limit: '200', after: r.paging.cursors.after });
-    out.push(...r.data);
-  }
-  return out;
-}
+// Usa el token vigente (variable de Vercel o el conectado con Facebook en Configuración).
+const graph = <T,>(ruta: string, params: Record<string, string> = {}) => graphMeta<T>('GET', ruta, params);
+const todas = <T,>(ruta: string, params: Record<string, string>) => todasMeta<T>(ruta, params);
 
 const diasRestantes = (fin?: string) => {
   if (!fin) return 30; // sin fecha de fin: se reparte en 30 días
@@ -401,7 +384,7 @@ const ESTADO_CUENTA: Record<number, string> = { 1: 'activa', 2: 'deshabilitada',
 
 /** Lee una cuenta con el token de Meta y guarda el resultado (lo usa la sincronización y el botón "Verificar"). */
 export async function revisarCuentaMeta(id: string): Promise<{ ok: boolean; error?: string; nombre?: string }> {
-  if (!process.env.META_ACCESS_TOKEN) return { ok: false, error: 'META_ACCESS_TOKEN no configurado en Vercel' };
+  if (!(await metaDisponible())) return { ok: false, error: 'Meta no está conectado (Configuración → Conexiones)' };
   const activos = JSON.stringify(['ACTIVE']);
   try {
     const info = await graph<{ name?: string; account_status?: number; adtrust_dsl?: number | string; currency?: string }>(`act_${id}`, { fields: 'name,account_status,adtrust_dsl,currency' });
@@ -437,7 +420,7 @@ export async function revisarCuentaMeta(id: string): Promise<{ ok: boolean; erro
 }
 
 export async function sincronizarMeta(): Promise<{ cuentas: number; errores: string[] }> {
-  if (!process.env.META_ACCESS_TOKEN) return { cuentas: 0, errores: ['META_ACCESS_TOKEN no configurado'] };
+  if (!(await metaDisponible())) return { cuentas: 0, errores: ['Meta no está conectado'] };
   const cuentas = await q<{ id: string; nombre: string }>('SELECT id, nombre FROM cuentas WHERE NOT oculta');
   const errores: string[] = [];
   for (const c of cuentas) {

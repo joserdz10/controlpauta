@@ -211,6 +211,8 @@ export interface Configuracion {
   windsorConectado: boolean;
   metaConectado: boolean;
   sincronizacionHora: string; // informativo: el cron real está en vercel.json
+  /** Permite que quien crea una pauta también la apruebe y la active (para equipos de una sola persona). */
+  aprobarPropias?: boolean;
 }
 
 export interface Pagina {

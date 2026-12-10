@@ -1,8 +1,50 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { api, cuando, useConexionMeta } from '@/components/pautas';
 import { useDatos } from '@/lib/store';
 import type { Pagina } from '@/lib/tipos';
 import Equipo from '@/components/Equipo';
+
+const MENSAJES_META: Record<string, [string, string]> = {
+  ok: ['ok', 'Meta quedó conectado.'],
+  cancelado: ['warn', 'Cancelaste el inicio de sesión con Facebook.'],
+  'estado-invalido': ['bad', 'La conexión expiró o se abrió en otra pestaña. Inténtalo de nuevo.'],
+  'sin-codigo': ['bad', 'Facebook no devolvió el código. Inténtalo de nuevo.'],
+  'sin-app': ['bad', 'Faltan META_APP_ID y META_APP_SECRET en Vercel (ver README).'],
+  error: ['bad', 'No se pudo completar la conexión con Meta. Revisa que la URI de redireccionamiento esté registrada en la app de Meta.'],
+};
+
+function ConexionMetaCard() {
+  const params = useSearchParams();
+  const [c, setC] = useConexionMeta();
+  const [msg, setMsg] = useState('');
+  const r = MENSAJES_META[params.get('meta') ?? ''];
+  async function desconectar() {
+    if (!window.confirm('Se borrará el token guardado. La plataforma dejará de leer topes y de poder publicar hasta que alguien vuelva a conectar. ¿Continuar?')) return;
+    try { setC((await api<{ conexion: NonNullable<typeof c> }>('/api/admin/meta', { method: 'DELETE' })).conexion); } catch (e) { setMsg(e instanceof Error ? e.message : 'No se pudo'); }
+  }
+  const faltan = c?.origen === 'conectado' ? ['ads_management', 'ads_read'].filter((x) => !c.permisos.includes(x)) : [];
+  return (
+    <div className="rec" style={{ marginTop: 0 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>API de Meta</b>
+        {!c ? <span className="tag">…</span> : c.origen ? <span className={`tag ${c.diasRestantes != null && c.diasRestantes < 10 ? 'warn' : 'ok'}`}>Conectado</span> : <span className="tag warn">No conectado</span>}</div>
+      {r && <p className="small" style={{ color: `var(--${r[0]})` }}>{r[1]}</p>}
+      {c?.origen === 'variable' && <p className="ayuda">Usando el token de la variable META_ACCESS_TOKEN de Vercel.</p>}
+      {c?.origen === 'conectado' && <p className="ayuda">Conectado como <b>{c.nombre}</b> (por {c.conectadoPor ?? '—'}, {cuando(c.conectado)}). {c.expira ? <>Vence el {cuando(c.expira)} ({c.diasRestantes} días): reconéctalo antes.</> : null}
+        {faltan.length > 0 && <span style={{ color: 'var(--bad)' }}> Faltan permisos: {faltan.join(', ')}. Reconecta y acéptalos.</span>}</p>}
+      <p className="ayuda">Sirve para leer topes, presupuestos y gasto de hoy, y para crear pautas. Como no hay usuario del sistema, se usa el acceso de la persona que conecta: debe tener rol de anunciante en las cuentas publicitarias, permiso de anuncios en las páginas y, para anuncios políticos, su autorización de Meta vigente.</p>
+      {c?.origen !== 'variable' && (
+        <div className="acciones">
+          <a className="btn btn-p btn-sm" href="/api/meta/conectar">{c?.origen ? 'Reconectar' : 'Conectar con Facebook'}</a>
+          {c?.origen === 'conectado' && <button className="btn btn-sm btn-peligro" onClick={desconectar}>Desconectar</button>}
+          {c && !c.appConfigurada && <span className="small" style={{ color: 'var(--bad)' }}>Faltan META_APP_ID y META_APP_SECRET en Vercel.</span>}
+        </div>
+      )}
+      {msg && <p className="small" style={{ color: 'var(--bad)' }}>{msg}</p>}
+    </div>
+  );
+}
 
 export default function Configuracion() {
   const { db, listo, guardarConfig } = useDatos();
@@ -14,7 +56,7 @@ export default function Configuracion() {
 
   async function guardar() {
     setEstado('Guardando…');
-    try { await guardarConfig({ agencia: c.agencia, colorMarca: c.colorMarca, convencionNombres: c.convencionNombres }, paginas); setEstado('Guardado ✓'); }
+    try { await guardarConfig({ agencia: c.agencia, colorMarca: c.colorMarca, convencionNombres: c.convencionNombres, aprobarPropias: !!c.aprobarPropias }, paginas); setEstado('Guardado ✓'); }
     catch (e) { setEstado(e instanceof Error ? e.message : 'No se pudo guardar'); }
     setTimeout(() => setEstado(''), 2500);
   }
@@ -61,16 +103,20 @@ export default function Configuracion() {
         </section>
 
         <section className="card">
+          <h2>Aprobación de pautas</h2>
+          <p className="ayuda" style={{ marginTop: 0 }}>Por seguridad, quien crea una pauta no puede aprobarla ni activarla: lo hace otra persona del equipo. Si trabajas solo, puedes permitirlo (queda registrado en la bitácora quién hizo cada paso).</p>
+          <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={!!c.aprobarPropias} onChange={(e) => setC({ ...c, aprobarPropias: e.target.checked })} /> Permitir que quien crea una pauta también la apruebe y la active</label>
+          <p className="ayuda">Recuerda dar clic en <b>Guardar</b> arriba.</p>
+        </section>
+
+        <section className="card">
           <h2>Conexiones</h2>
           <div className="grid2" style={{ marginTop: 12 }}>
             <div className="rec">
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>Windsor.ai</b>{c.windsorConectado ? <span className="tag ok">Conectado</span> : <span className="tag warn">Falta WINDSOR_API_KEY</span>}</div>
               <p className="ayuda">Resultados de anuncios, desglose por edad y sexo, video y calidad. La llave vive en Vercel, nunca en esta pantalla.</p>
             </div>
-            <div className="rec">
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>API de Meta</b>{c.metaConectado ? <span className="tag ok">Conectado</span> : <span className="tag">Opcional · no conectado</span>}</div>
-              <p className="ayuda">Lee el límite de gasto diario, presupuestos activos, gasto de hoy y nombres de páginas. Se activa poniendo META_ACCESS_TOKEN en Vercel (token de un usuario del sistema con permiso ads_read).</p>
-            </div>
+            <Suspense fallback={<div className="rec">…</div>}><ConexionMetaCard /></Suspense>
           </div>
         </section>
       </div>

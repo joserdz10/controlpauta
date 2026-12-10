@@ -84,6 +84,29 @@ CREATE TABLE IF NOT EXISTS monitoreos (
 );
 CREATE TABLE IF NOT EXISTS segmentos (periodo TEXT NOT NULL, id TEXT NOT NULL, datos JSONB NOT NULL, PRIMARY KEY (periodo, id));
 CREATE TABLE IF NOT EXISTS sync_log (periodo TEXT PRIMARY KEY, at TIMESTAMPTZ, ok BOOLEAN NOT NULL DEFAULT false, mensaje TEXT NOT NULL DEFAULT '', filas INT NOT NULL DEFAULT 0);
+-- Conexión con Meta por inicio de sesión (token cifrado; una sola fila).
+CREATE TABLE IF NOT EXISTS meta_conexion (
+  id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1), token TEXT NOT NULL, meta_usuario_id TEXT NOT NULL DEFAULT '', nombre TEXT NOT NULL DEFAULT '',
+  expira TIMESTAMPTZ, conectado_por TEXT, conectado TIMESTAMPTZ NOT NULL DEFAULT now(), permisos JSONB NOT NULL DEFAULT '[]'
+);
+-- Pautas creadas desde la plataforma, con su revisión y lo que se creó en Meta.
+CREATE TABLE IF NOT EXISTS pautas (
+  id TEXT PRIMARY KEY, cliente_id TEXT REFERENCES clientes(id) ON DELETE SET NULL, cuenta_id TEXT,
+  estado TEXT NOT NULL DEFAULT 'borrador', spec JSONB NOT NULL, version INT NOT NULL DEFAULT 1,
+  creado_por TEXT, creado TIMESTAMPTZ NOT NULL DEFAULT now(), actualizado TIMESTAMPTZ NOT NULL DEFAULT now(),
+  aprobado_por TEXT, aprobado TIMESTAMPTZ, aprobado_hash TEXT, aprobado_checks JSONB,
+  activado_por TEXT, activado TIMESTAMPTZ,
+  meta JSONB NOT NULL DEFAULT '{}', error TEXT
+);
+CREATE INDEX IF NOT EXISTS pautas_estado ON pautas (estado, actualizado DESC);
+CREATE TABLE IF NOT EXISTS pauta_eventos (
+  id BIGSERIAL PRIMARY KEY, pauta_id TEXT NOT NULL REFERENCES pautas(id) ON DELETE CASCADE,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(), usuario_id TEXT, usuario TEXT NOT NULL DEFAULT '', accion TEXT NOT NULL, nota TEXT NOT NULL DEFAULT '', datos JSONB
+);
+CREATE INDEX IF NOT EXISTS pauta_eventos_pauta ON pauta_eventos (pauta_id, at);
+CREATE TABLE IF NOT EXISTS pauta_archivos (
+  id TEXT PRIMARY KEY, nombre TEXT NOT NULL DEFAULT '', tipo TEXT NOT NULL, bytes BYTEA NOT NULL, creado TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 /** Crea las tablas (si faltan) y los datos iniciales. Corre una vez por arranque del servidor. */

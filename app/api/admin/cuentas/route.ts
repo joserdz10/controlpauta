@@ -33,11 +33,11 @@ export async function POST(req: Request) {
 
     if (b.accion === 'agregar') {
       id = (await agregarCuenta(b.id, b.nombre)).id;
-      if (metaConfigurado()) meta = await revisarCuentaMeta(id);
+      if (await metaConfigurado()) meta = await revisarCuentaMeta(id);
     } else if (b.accion === 'verificar') {
       id = normalizarCuentaId(b.id);
       if (!id) throw new ErrorValidacion('ID inválido');
-      if (!metaConfigurado()) throw new ErrorValidacion('Primero agrega META_ACCESS_TOKEN en Vercel.');
+      if (!(await metaConfigurado())) throw new ErrorValidacion('Primero conecta Meta en Configuración → Conexiones.');
       meta = await revisarCuentaMeta(id);
     } else if (b.accion === 'ocultar' || b.accion === 'mostrar') {
       id = normalizarCuentaId(b.id);

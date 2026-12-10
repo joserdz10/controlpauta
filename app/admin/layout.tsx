@@ -17,6 +17,8 @@ const NAV = [
   { grupo: 'Análisis' },
   { href: '/admin/monitoreo', label: 'Monitoreo' },
   { href: '/admin/planificador', label: '¿Dónde lo pauto?' },
+  { grupo: 'Pauta' },
+  { href: '/admin/pautas', label: 'Crear y aprobar' },
   { href: '/admin/reportes', label: 'Reportes' },
   { grupo: 'Sistema' },
   { href: '/admin/configuracion', label: 'Configuración' },

@@ -5,7 +5,8 @@ import type { Monitoreo, Anuncio, BaseDatos, Cliente, Configuracion, CuentaPubli
 import { PERIODOS } from '../defaults';
 
 const num = (v: unknown) => (v == null ? null : Number(v));
-export const metaConfigurado = () => !!process.env.META_ACCESS_TOKEN;
+export { metaDisponible as metaConfigurado } from './meta';
+import { metaDisponible } from './meta';
 export const windsorConfigurado = () => !!process.env.WINDSOR_API_KEY;
 
 /* ---------- Lectura ---------- */
@@ -53,7 +54,7 @@ export async function leerPaginas(): Promise<Pagina[]> {
 
 export async function leerConfig(): Promise<Configuracion> {
   const [r] = await q<{ datos: Configuracion }>('SELECT datos FROM config WHERE id = 1');
-  return { ...r.datos, windsorConectado: windsorConfigurado(), metaConectado: metaConfigurado() };
+  return { ...r.datos, windsorConectado: windsorConfigurado(), metaConectado: await metaDisponible() };
 }
 
 export async function leerPlantillas(): Promise<PlantillaReporte[]> {
@@ -155,7 +156,7 @@ export async function guardarCuenta(c: CuentaPublicitaria) {
   const limite = c.limiteDiario == null || c.limiteDiario === ('' as unknown) ? null : Number(c.limiteDiario);
   if (limite != null && (!Number.isFinite(limite) || limite < 0)) throw new ErrorValidacion('Límite inválido.');
   if (!['activa', 'restringida', 'deshabilitada'].includes(c.estado)) throw new ErrorValidacion('Estado inválido.');
-  const origen = c.origenLimite === 'meta' && metaConfigurado() ? 'meta' : 'manual';
+  const origen = c.origenLimite === 'meta' && (await metaDisponible()) ? 'meta' : 'manual';
   await q(
     `UPDATE cuentas SET limite_diario = CASE WHEN $3 = 'meta' THEN limite_diario ELSE $2 END, origen_limite = $3,
        comprometido_diario = CASE WHEN comprometido_origen IN ('meta','windsor') THEN comprometido_diario ELSE $4 END,
@@ -177,6 +178,7 @@ export async function guardarConfig(c: Partial<Configuracion>) {
     colorMarca: /^#[0-9a-fA-F]{6}$/.test(c.colorMarca ?? '') ? c.colorMarca : actual.colorMarca,
     convencionNombres: (c.convencionNombres ?? actual.convencionNombres).slice(0, 200),
     sincronizacionHora: actual.sincronizacionHora,
+    aprobarPropias: typeof c.aprobarPropias === 'boolean' ? c.aprobarPropias : !!actual.aprobarPropias,
   };
   await q('UPDATE config SET datos = $1 WHERE id = 1', [nuevo]);
 }
