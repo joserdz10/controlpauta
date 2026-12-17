@@ -3,7 +3,8 @@ import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import Reporte from '@/components/Reporte';
-import { PERIODOS } from '@/lib/defaults';
+import { nombrePeriodo } from '@/lib/defaults';
+import SelectorPeriodo from '@/components/SelectorPeriodo';
 import type { Anuncio, Cliente, DetalleAnuncio, Periodo, PlantillaReporte } from '@/lib/tipos';
 
 interface Respuesta { cliente: Cliente; plantilla: PlantillaReporte; anuncios: Anuncio[]; detalles: Record<string, DetalleAnuncio>; actualizado: string | null; usuario: { nombre: string } }
@@ -39,9 +40,7 @@ function Portal() {
         <div className="logo" style={{ padding: 0 }}>pautas<span>.</span></div>
         <div className="acciones">
           {clienteAdmin && <Link className="btn" href="/admin/reportes">← Volver al panel</Link>}
-          <select className="inp" style={{ width: 'auto' }} value={periodo} onChange={(e) => setPeriodo(e.target.value as Periodo)} aria-label="Periodo">
-            {Object.entries(PERIODOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
+          <SelectorPeriodo value={periodo} onChange={setPeriodo} />
           {!clienteAdmin && <form action="/api/auth/logout" method="post"><button className="btn">Salir</button></form>}
         </div>
       </header>
@@ -50,7 +49,7 @@ function Portal() {
         {error ? <div className="card" style={{ color: 'var(--bad)' }}>{error}</div>
           : !r ? <div className="muted">Cargando tu reporte…</div>
           : <div style={{ opacity: cargando ? 0.5 : 1, transition: 'opacity .2s' }}>
-              <Reporte cliente={r.cliente} anuncios={r.anuncios} plantilla={r.plantilla} periodo={PERIODOS[periodo]} detalles={r.detalles} actualizado={r.actualizado} />
+              <Reporte cliente={r.cliente} anuncios={r.anuncios} plantilla={r.plantilla} periodo={nombrePeriodo(periodo)} detalles={r.detalles} actualizado={r.actualizado} />
             </div>}
       </main>
     </>

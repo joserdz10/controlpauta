@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useDatos } from '@/lib/store';
 import type { Monitoreo } from '@/lib/tipos';
 import { fint, fmt, nuevoId, resolverAnuncio } from '@/lib/logica';
-import { PERIODOS } from '@/lib/defaults';
+import { nombrePeriodo } from '@/lib/defaults';
 
 function Editor() {
   const params = useSearchParams();
@@ -84,7 +84,7 @@ function Editor() {
           <div className="card-h">
             <div>
               <h2>Elige los anuncios ({sel.size} seleccionados)</h2>
-              <p className="ayuda" style={{ margin: 0 }}>Se muestran los anuncios con inversión en {PERIODOS[periodo].toLowerCase()} (cámbialo arriba para ver más). Lo que selecciones se guarda aunque cambies de periodo.</p>
+              <p className="ayuda" style={{ margin: 0 }}>Se muestran los anuncios con inversión en {nombrePeriodo(periodo).toLowerCase()} (cámbialo arriba para ver más). Lo que selecciones se guarda aunque cambies de periodo.</p>
             </div>
             <div className="acciones">
               <button className="btn btn-sm" onClick={() => marcarVisibles(!todosVis)}>{todosVis ? 'Quitar los visibles' : `Seleccionar los ${visibles.length} visibles`}</button>

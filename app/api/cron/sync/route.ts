@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
-import { sincronizarMeta, sincronizarPeriodo, sincronizarPresupuestos } from '@/lib/server/sync';
+import { limpiarRangos, sincronizarMeta, sincronizarPeriodo, sincronizarPresupuestos } from '@/lib/server/sync';
 import { PERIODOS } from '@/lib/defaults';
-import { metaDisponible } from '@/lib/server/meta';
 import type { Periodo } from '@/lib/tipos';
 
 export const runtime = 'nodejs';
@@ -26,7 +25,8 @@ export async function GET(req: Request) {
   }));
   try { resultado.presupuestos = `${(await sincronizarPresupuestos()).cuentas} cuentas`; }
   catch (e) { resultado.presupuestos = `error: ${e instanceof Error ? e.message : e}`; }
-  if (!rapido && (await metaDisponible())) {
+  if (!rapido) await limpiarRangos().catch((e) => console.error('limpiarRangos', e));
+  if (!rapido && process.env.META_ACCESS_TOKEN) {
     try { const m = await sincronizarMeta(); resultado.meta = m.errores.length ? m.errores.join(' | ') : `${m.cuentas} cuentas`; }
     catch (e) { resultado.meta = `error: ${e instanceof Error ? e.message : e}`; }
   }

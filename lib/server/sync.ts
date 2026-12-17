@@ -1,8 +1,7 @@
 import 'server-only';
 import { q, tx } from './db';
 import type { Anuncio, DetalleAnuncio, FilaDesglose, Periodo } from '../tipos';
-import { fechasPeriodo } from '../defaults';
-import { graph as graphMeta, metaDisponible, todas as todasMeta } from './meta';
+import { fechasPeriodo, hoyMx, leerRango } from '../defaults';
 
 /* =========================================================================
  * WINDSOR → anuncios y desglose por edad/sexo, guardados por periodo.
@@ -117,17 +116,26 @@ async function windsor(campos: string[], periodo: Periodo): Promise<Fila[]> {
   if (!key) throw new Error('Falta WINDSOR_API_KEY en Vercel.');
   const base = process.env.WINDSOR_BASE_URL || 'https://connectors.windsor.ai';
   // Los periodos incluyen el día de hoy (sufijo T de Windsor) para cuadrar con Ads Manager.
+  const r = leerRango(periodo);
   const preset = /^last_\d+d$/.test(periodo) ? `${periodo}T` : periodo;
-  const params = new URLSearchParams({ api_key: key, fields: campos.join(','), date_preset: preset });
+  const params = new URLSearchParams({ api_key: key, fields: campos.join(',') });
+  if (r) { params.set('date_from', r.inicio); params.set('date_to', r.fin); }
+  else params.set('date_preset', preset);
   const res = await fetch(`${base}/facebook?${params}`, { cache: 'no-store', signal: AbortSignal.timeout(120_000) });
   if (!res.ok) {
     const txt = (await res.text().catch(() => '')).slice(0, 200);
-    throw new Error(`Windsor respondió ${res.status}${txt ? `: ${txt}` : ''}`);
+    const viejo = r && (Date.parse(hoyMx()) - Date.parse(r.inicio)) / 864e5 > 29;
+    if (/trial|30 days/i.test(txt)) throw new Error('Tu plan de prueba de Windsor solo trae los últimos 30 días. Para fechas más antiguas hay que contratar un plan de pago de Windsor.');
+    throw new Error(`Windsor respondió ${res.status}${txt ? `: ${txt}` : ''}${viejo ? ' · Si tu plan de Windsor es de prueba, solo trae los últimos 30 días.' : ''}`);
   }
   const j = (await res.json()) as unknown;
   if (Array.isArray(j)) return j as Fila[];
   const o = j as { data?: unknown; error?: unknown };
-  if (o?.error) throw new Error(`Windsor: ${typeof o.error === 'string' ? o.error : JSON.stringify(o.error)}`);
+  if (o?.error) {
+    const txt = typeof o.error === 'string' ? o.error : JSON.stringify(o.error);
+    if (/trial|30 days/i.test(txt)) throw new Error('Tu plan de prueba de Windsor solo trae los últimos 30 días. Para fechas más antiguas hay que contratar un plan de pago de Windsor.');
+    throw new Error(`Windsor: ${txt}`);
+  }
   return Array.isArray(o?.data) ? (o.data as Fila[]) : [];
 }
 
@@ -367,13 +375,31 @@ export async function sincronizarPresupuestos(): Promise<{ cuentas: number }> {
 }
 
 /* =========================================================================
- * META (opcional: META_ACCESS_TOKEN o conexión con Facebook) → límite diario, comprometido, gasto de hoy,
+ * META (opcional, con META_ACCESS_TOKEN) → límite diario, comprometido, gasto de hoy,
  * estado de la cuenta y nombres de páginas.
  * ========================================================================= */
 
-// Usa el token vigente (variable de Vercel o el conectado con Facebook en Configuración).
-const graph = <T,>(ruta: string, params: Record<string, string> = {}) => graphMeta<T>('GET', ruta, params);
-const todas = <T,>(ruta: string, params: Record<string, string>) => todasMeta<T>(ruta, params);
+async function graph<T>(ruta: string, params: Record<string, string> = {}): Promise<T> {
+  const token = process.env.META_ACCESS_TOKEN!;
+  const ver = process.env.META_API_VERSION || 'v25.0';
+  const u = new URL(`${process.env.META_BASE_URL || 'https://graph.facebook.com'}/${ver}/${ruta}`);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  const res = await fetch(u, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(30_000) });
+  const j = (await res.json()) as T & { error?: { message?: string } };
+  if (!res.ok || j.error) throw new Error(`Meta: ${j.error?.message ?? res.status}`);
+  return j;
+}
+
+async function todas<T>(ruta: string, params: Record<string, string>): Promise<T[]> {
+  const out: T[] = [];
+  let r = await graph<{ data: T[]; paging?: { cursors?: { after?: string }; next?: string } }>(ruta, { ...params, limit: '200' });
+  out.push(...r.data);
+  for (let i = 0; i < 20 && r.paging?.next && r.paging.cursors?.after; i++) {
+    r = await graph(ruta, { ...params, limit: '200', after: r.paging.cursors.after });
+    out.push(...r.data);
+  }
+  return out;
+}
 
 const diasRestantes = (fin?: string) => {
   if (!fin) return 30; // sin fecha de fin: se reparte en 30 días
@@ -384,7 +410,7 @@ const ESTADO_CUENTA: Record<number, string> = { 1: 'activa', 2: 'deshabilitada',
 
 /** Lee una cuenta con el token de Meta y guarda el resultado (lo usa la sincronización y el botón "Verificar"). */
 export async function revisarCuentaMeta(id: string): Promise<{ ok: boolean; error?: string; nombre?: string }> {
-  if (!(await metaDisponible())) return { ok: false, error: 'Meta no está conectado (Configuración → Conexiones)' };
+  if (!process.env.META_ACCESS_TOKEN) return { ok: false, error: 'META_ACCESS_TOKEN no configurado en Vercel' };
   const activos = JSON.stringify(['ACTIVE']);
   try {
     const info = await graph<{ name?: string; account_status?: number; adtrust_dsl?: number | string; currency?: string }>(`act_${id}`, { fields: 'name,account_status,adtrust_dsl,currency' });
@@ -420,7 +446,7 @@ export async function revisarCuentaMeta(id: string): Promise<{ ok: boolean; erro
 }
 
 export async function sincronizarMeta(): Promise<{ cuentas: number; errores: string[] }> {
-  if (!(await metaDisponible())) return { cuentas: 0, errores: ['Meta no está conectado'] };
+  if (!process.env.META_ACCESS_TOKEN) return { cuentas: 0, errores: ['META_ACCESS_TOKEN no configurado'] };
   const cuentas = await q<{ id: string; nombre: string }>('SELECT id, nombre FROM cuentas WHERE NOT oculta');
   const errores: string[] = [];
   for (const c of cuentas) {
@@ -439,4 +465,26 @@ export async function sincronizarMeta(): Promise<{ cuentas: number; errores: str
     errores.push(`páginas: ${e instanceof Error ? e.message : e}`);
   }
   return { cuentas: cuentas.length, errores };
+}
+
+/**
+ * Rango elegido a mano: se trae de Windsor la primera vez que alguien lo pide
+ * y se guarda. Si incluye hoy, se vuelve a traer cuando tiene más de una hora.
+ */
+export async function asegurarRango(periodo: Periodo): Promise<void> {
+  const r = leerRango(periodo);
+  if (!r) return;
+  const [log] = await q<{ at: Date; ok: boolean }>('SELECT at, ok FROM sync_log WHERE periodo = $1', [periodo]);
+  const viejo = !log || !log.ok || (r.fin >= hoyMx() && Date.now() - new Date(log.at).getTime() > 3600000);
+  if (viejo) await sincronizarPeriodo(periodo);
+}
+
+/** Borra los rangos que nadie ha pedido en 7 días, para que la base no crezca sin fin. */
+export async function limpiarRangos(): Promise<void> {
+  const viejos = await q<{ periodo: string }>("SELECT periodo FROM sync_log WHERE periodo LIKE 'rango\\_%' AND at < now() - interval '7 days'");
+  for (const { periodo } of viejos) {
+    await q('DELETE FROM anuncios WHERE periodo = $1', [periodo]);
+    await q('DELETE FROM detalles WHERE periodo = $1', [periodo]);
+    await q('DELETE FROM sync_log WHERE periodo = $1', [periodo]);
+  }
 }

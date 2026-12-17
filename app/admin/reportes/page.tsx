@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useDatos } from '@/lib/store';
 import type { PlantillaReporte, SeccionReporte } from '@/lib/tipos';
 import { anunciosDeCliente, nuevoId } from '@/lib/logica';
-import { PERIODOS } from '@/lib/defaults';
+import { nombrePeriodo } from '@/lib/defaults';
 import Reporte from '@/components/Reporte';
 
 const SECCIONES: [SeccionReporte, string][] = [
@@ -69,7 +69,7 @@ function Reportes() {
         )}
 
         {!cliente || !plantilla ? <div className="card vacio">Da de alta un cliente para ver su reporte. <Link href="/admin/clientes/editar">Nuevo cliente</Link></div> : (
-          <Reporte cliente={cliente} anuncios={anunciosDeCliente(db, cliente.id)} plantilla={plantilla} periodo={PERIODOS[periodo]}
+          <Reporte cliente={cliente} anuncios={anunciosDeCliente(db, cliente.id)} plantilla={plantilla} periodo={nombrePeriodo(periodo)}
             detalles={detalles} agencia={db.config.agencia} actualizado={sync.find((s) => s.periodo === periodo)?.at}
             onGuardarSeleccion={async (ids) => {
               const id = nuevoId('m');

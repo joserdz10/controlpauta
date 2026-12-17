@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useDatos } from '@/lib/store';
 import { anunciosDeCliente, espacioLibre, fint, fmt, resolverAnuncio, totales, usoPct } from '@/lib/logica';
 import { Barras, Medidor, Tile } from '@/components/ui';
-import { PERIODOS } from '@/lib/defaults';
+import { nombrePeriodo } from '@/lib/defaults';
 
 export default function AdminInicio() {
   const { db, periodo } = useDatos();
@@ -23,7 +23,7 @@ export default function AdminInicio() {
 
   return (
     <>
-      <div className="barra"><h1>Inicio</h1><span className="muted">{PERIODOS[periodo]}</span></div>
+      <div className="barra"><h1>Inicio</h1><span className="muted">{nombrePeriodo(periodo)}</span></div>
       <div className="contenido">
         <div className="tiles">
           <Tile label="Inversión total" value={fmt(t.inversion)} note={`${t.anuncios} anuncios`} />

@@ -5,8 +5,7 @@ import type { Monitoreo, Anuncio, BaseDatos, Cliente, Configuracion, CuentaPubli
 import { PERIODOS } from '../defaults';
 
 const num = (v: unknown) => (v == null ? null : Number(v));
-export { metaDisponible as metaConfigurado } from './meta';
-import { metaDisponible } from './meta';
+export const metaConfigurado = () => !!process.env.META_ACCESS_TOKEN;
 export const windsorConfigurado = () => !!process.env.WINDSOR_API_KEY;
 
 /* ---------- Lectura ---------- */
@@ -54,7 +53,7 @@ export async function leerPaginas(): Promise<Pagina[]> {
 
 export async function leerConfig(): Promise<Configuracion> {
   const [r] = await q<{ datos: Configuracion }>('SELECT datos FROM config WHERE id = 1');
-  return { ...r.datos, windsorConectado: windsorConfigurado(), metaConectado: await metaDisponible() };
+  return { ...r.datos, windsorConectado: windsorConfigurado(), metaConectado: metaConfigurado() };
 }
 
 export async function leerPlantillas(): Promise<PlantillaReporte[]> {
@@ -62,9 +61,11 @@ export async function leerPlantillas(): Promise<PlantillaReporte[]> {
   return rows.map((r) => r.datos);
 }
 
-export async function leerEstadoSync(): Promise<EstadoSync[]> {
+export async function leerEstadoSync(extra?: Periodo): Promise<EstadoSync[]> {
   const rows = await q<{ periodo: Periodo; at: Date | null; ok: boolean; mensaje: string; filas: number }>('SELECT * FROM sync_log');
-  return (Object.keys(PERIODOS) as Periodo[]).map((p) => {
+  const lista = Object.keys(PERIODOS) as Periodo[];
+  if (extra && !lista.includes(extra)) lista.push(extra);
+  return lista.map((p) => {
     const r = rows.find((x) => x.periodo === p);
     return { periodo: p, at: r?.at ? new Date(r.at).toISOString() : null, ok: r?.ok ?? false, mensaje: r?.mensaje ?? 'Aún no se sincroniza', filas: r?.filas ?? 0 };
   });
@@ -156,7 +157,7 @@ export async function guardarCuenta(c: CuentaPublicitaria) {
   const limite = c.limiteDiario == null || c.limiteDiario === ('' as unknown) ? null : Number(c.limiteDiario);
   if (limite != null && (!Number.isFinite(limite) || limite < 0)) throw new ErrorValidacion('Límite inválido.');
   if (!['activa', 'restringida', 'deshabilitada'].includes(c.estado)) throw new ErrorValidacion('Estado inválido.');
-  const origen = c.origenLimite === 'meta' && (await metaDisponible()) ? 'meta' : 'manual';
+  const origen = c.origenLimite === 'meta' && metaConfigurado() ? 'meta' : 'manual';
   await q(
     `UPDATE cuentas SET limite_diario = CASE WHEN $3 = 'meta' THEN limite_diario ELSE $2 END, origen_limite = $3,
        comprometido_diario = CASE WHEN comprometido_origen IN ('meta','windsor') THEN comprometido_diario ELSE $4 END,
@@ -178,7 +179,6 @@ export async function guardarConfig(c: Partial<Configuracion>) {
     colorMarca: /^#[0-9a-fA-F]{6}$/.test(c.colorMarca ?? '') ? c.colorMarca : actual.colorMarca,
     convencionNombres: (c.convencionNombres ?? actual.convencionNombres).slice(0, 200),
     sincronizacionHora: actual.sincronizacionHora,
-    aprobarPropias: typeof c.aprobarPropias === 'boolean' ? c.aprobarPropias : !!actual.aprobarPropias,
   };
   await q('UPDATE config SET datos = $1 WHERE id = 1', [nuevo]);
 }

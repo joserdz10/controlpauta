@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Monitoreo, BaseDatos, Cliente, Configuracion, CuentaPublicitaria, DetalleAnuncio, EstadoSync, Pagina, Periodo, PlantillaReporte } from './tipos';
-import { PERIODOS } from './defaults';
+import { PERIODOS, esPeriodo, esRango, nombrePeriodo } from './defaults';
 
 const VACIA: BaseDatos = {
   cuentas: [], clientes: [], anuncios: [], asignaciones: [], plantillas: [], paginas: [], monitoreos: [],
@@ -78,7 +78,7 @@ export function ProveedorDatos({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let p: Periodo = 'last_30d';
-    try { const g = localStorage.getItem('pautas-periodo'); if (g && g in PERIODOS) p = g as Periodo; } catch { /* */ }
+    try { const g = localStorage.getItem('pautas-periodo'); if (g && esPeriodo(g)) p = g; } catch { /* */ }
     setPeriodoState(p);
     cargar(p);
   }, [cargar]);
@@ -143,7 +143,9 @@ export function ProveedorDatos({ children }: { children: React.ReactNode }) {
   /** Actualiza todos los periodos (uno por llamada) y, si hay token, los datos de Meta. */
   const sincronizar = useCallback(async (alAvanzar?: (t: string) => void) => {
     const errores: string[] = [];
-    for (const [p, nombre] of Object.entries(PERIODOS)) {
+    const lista: [string, string][] = Object.entries(PERIODOS);
+    if (esRango(periodo)) lista.push([periodo, nombrePeriodo(periodo)]);
+    for (const [p, nombre] of lista) {
       alAvanzar?.(`Actualizando ${nombre.toLowerCase()}…`);
       try { await api('/api/admin/sync', { method: 'POST', body: JSON.stringify({ periodo: p }) }); }
       catch (e) { errores.push(`${nombre}: ${e instanceof Error ? e.message : e}`); }

@@ -4,9 +4,11 @@ import { leerAnuncios, leerClientes, leerDetalles, leerEstadoSync, leerPlantilla
 import { q } from '@/lib/server/db';
 import { resolverAnuncio } from '@/lib/logica';
 import { esPeriodo } from '@/lib/defaults';
+import { asegurarRango } from '@/lib/server/sync';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300; // un rango nuevo se trae de Windsor al pedirlo
 
 /**
  * Reporte del cliente. El cliente SIEMPRE sale de la sesión (nunca de la URL), y el servidor
@@ -21,13 +23,14 @@ export async function GET(req: Request) {
   if (!esPeriodo(periodo)) return NextResponse.json({ error: 'Periodo inválido' }, { status: 400 });
   const clienteId = u.rol === 'admin' ? sp.get('cliente') : u.clienteId;
   try {
+    await asegurarRango(periodo);
     const clientes = await leerClientes();
     const cliente = clientes.find((c) => c.id === clienteId);
     if (!cliente) return NextResponse.json({ error: 'Cliente no encontrado' }, { status: 404 });
     const [anuncios, asignaciones, plantillas, sync] = await Promise.all([
       leerAnuncios(periodo),
       q<{ anuncio_id: string; cliente_id: string | null; fecha: Date }>('SELECT * FROM asignaciones'),
-      leerPlantillas(), leerEstadoSync(),
+      leerPlantillas(), leerEstadoSync(periodo),
     ]);
     const asig = asignaciones.map((a) => ({ anuncioId: a.anuncio_id, clienteId: a.cliente_id, fecha: '' }));
     const suyos = anuncios.filter((a) => resolverAnuncio(a, clientes, asig).clienteId === cliente.id);

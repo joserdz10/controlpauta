@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useDatos } from '@/lib/store';
 import type { Cliente } from '@/lib/tipos';
-import { PERIODOS } from '@/lib/defaults';
+import { nombrePeriodo } from '@/lib/defaults';
 import Reporte from '@/components/Reporte';
 import Recomendaciones from '@/components/Recomendaciones';
 
@@ -29,7 +29,7 @@ function Ver() {
     <>
       <div className="barra">
         <div><Link href="/admin/monitoreo" className="small">← Monitoreo</Link><h1>{m.nombre}</h1>
-          <span className="muted small">{cliente ? `${cliente.nombre} · ` : ''}{m.anuncios.length} anuncios seleccionados · {anuncios.length} con datos en {PERIODOS[periodo].toLowerCase()}</span></div>
+          <span className="muted small">{cliente ? `${cliente.nombre} · ` : ''}{m.anuncios.length} anuncios seleccionados · {anuncios.length} con datos en {nombrePeriodo(periodo).toLowerCase()}</span></div>
         <div className="acciones no-print">
           <div className="lista-chips">
             <button className={`chip${vista === 'reporte' ? ' on' : ''}`} onClick={() => setVista('reporte')}>Reporte</button>
@@ -45,7 +45,7 @@ function Ver() {
             <label className="campo no-print" style={{ maxWidth: 320, marginBottom: 16 }}>Formato del reporte
               <select value={plantilla?.id ?? ''} onChange={(e) => setPlantillaId(e.target.value)}>{db.plantillas.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select>
             </label>
-            {plantilla && <Reporte cliente={comoCliente} anuncios={anuncios} plantilla={plantilla} periodo={PERIODOS[periodo]} detalles={detalles} agencia={db.config.agencia} actualizado={sync.find((s) => s.periodo === periodo)?.at} />}
+            {plantilla && <Reporte cliente={comoCliente} anuncios={anuncios} plantilla={plantilla} periodo={nombrePeriodo(periodo)} detalles={detalles} agencia={db.config.agencia} actualizado={sync.find((s) => s.periodo === periodo)?.at} />}
           </>
         ) : (
           <Recomendaciones anuncios={anuncios} detalles={detalles} periodo={periodo} />

@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ProveedorDatos, useDatos } from '@/lib/store';
 import { resolverAnuncio } from '@/lib/logica';
-import { PERIODOS, fechasPeriodo } from '@/lib/defaults';
+import { fechasPeriodo, hoyMx } from '@/lib/defaults';
+import SelectorPeriodo from '@/components/SelectorPeriodo';
 import type { Periodo } from '@/lib/tipos';
 
 const NAV = [
@@ -17,8 +18,6 @@ const NAV = [
   { grupo: 'Análisis' },
   { href: '/admin/monitoreo', label: 'Monitoreo' },
   { href: '/admin/planificador', label: '¿Dónde lo pauto?' },
-  { grupo: 'Pauta' },
-  { href: '/admin/pautas', label: 'Crear y aprobar' },
   { href: '/admin/reportes', label: 'Reportes' },
   { grupo: 'Sistema' },
   { href: '/admin/configuracion', label: 'Configuración' },
@@ -77,19 +76,17 @@ function Estructura({ children }: { children: React.ReactNode }) {
       <div className="main">
         <div className="estado no-print">
           <label className="small muted" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>Periodo
-            <select className="inp" style={{ width: 'auto', padding: '5px 8px' }} value={periodo} onChange={(e) => setPeriodo(e.target.value as Periodo)} aria-label="Periodo">
-              {Object.entries(PERIODOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
+            <SelectorPeriodo value={periodo} onChange={setPeriodo} />
           </label>
           <span className="small muted">
-            {(() => { const f = fechasPeriodo(periodo); return <>{corta(f.inicio)} – {corta(f.fin)} (incluye hoy) · </>; })()}
+            {(() => { const f = fechasPeriodo(periodo); return <>{corta(f.inicio)} – {corta(f.fin)}{f.fin === hoyMx() ? ' (incluye hoy)' : ''} · </>; })()}
             {cargando ? 'Cargando…' : est?.at ? <>Datos de Meta actualizados {hace(est.at)}{!est.ok && <span style={{ color: 'var(--bad)' }}> · falló la última vez: {est.mensaje}</span>}</> : 'Este periodo aún no tiene datos'}
           </span>
           <span style={{ flex: 1 }} />
           {progreso ? <span className="small">{progreso}</span> : <button className="btn btn-sm" onClick={actualizar} disabled={!db.config.windsorConectado}>Actualizar ahora</button>}
         </div>
         {error && <div className="aviso bad">{error}</div>}
-        {!cargando && !progreso && est?.at && Date.now() - new Date(est.at).getTime() > 3 * 3600000 && (
+        {!cargando && !progreso && est?.at && fechasPeriodo(periodo).fin === hoyMx() && Date.now() - new Date(est.at).getTime() > 3 * 3600000 && (
           <div className="aviso warn">Estos datos tienen más de 3 horas ({hace(est.at)}), por eso el gasto puede no cuadrar con el Administrador de anuncios. Da clic en <b>Actualizar ahora</b>; si se repite, revisa en Vercel → Settings → Cron Jobs que la actualización automática esté corriendo.</div>
         )}
         {!db.config.windsorConectado && listo && !error && <div className="aviso warn">Falta la variable WINDSOR_API_KEY en Vercel: sin ella no se pueden traer los anuncios.</div>}
